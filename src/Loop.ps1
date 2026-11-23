@@ -4752,6 +4752,42 @@ function Invoke-ReviewLoopExternalRefRequalification {
     return $plan
 }
 
+function Initialize-ReviewLoopModelSettings {
+    param([hashtable]$Config, [hashtable]$Selection, $Probe)
+
+    $tier = $Selection.Tier
+    $source = $Selection.Source
+    if ($tier -eq 'Auto') {
+        if ($Probe.Plan -in @('prolite', 'pro', 'promax')) {
+            $tier = 'Balanced'
+            $source = "ChatGPT $($Probe.Plan)"
+        }
+        else {
+            $tier = 'Economy'
+            $source = if ($Probe.Plan -in @('plus', 'team', 'business')) { "ChatGPT $($Probe.Plan)" }
+                else { 'no recognized ChatGPT plan' }
+        }
+    }
+    $defaults = Get-ReviewLoopPresetRoles -Tier $tier
+    $Config['__ModelDefaults'] = $defaults
+    $unavailable = foreach ($role in $script:ReviewLoopModelRoles) {
+        $settings = Get-ReviewLoopRoleConfig -Config $Config -Role $role
+        if (-not $Probe.Catalog.ContainsKey($settings.Model) -or
+            $settings.Thinking -notin $Probe.Catalog[$settings.Model]) {
+            "$role ($($settings.Model)/$($settings.Thinking))"
+        }
+    }
+    if ($unavailable) {
+        throw (New-ReviewLoopFailureException `
+            -Message "Model tier '$tier' requires unavailable role settings: $($unavailable -join ', ')." `
+            -NextSteps @(
+                'Check the installed Codex CLI version and model access for the signed-in account.'
+                'Select another model tier or configure an available model in RoleOverrides.'
+            ))
+    }
+    return [pscustomobject]@{ Tier = $tier; Source = $source; Roles = $defaults }
+}
+
 function Invoke-ReviewLoopCore {
     [CmdletBinding()]
     param(
@@ -4768,7 +4804,8 @@ function Invoke-ReviewLoopCore {
         [ValidateSet("compact", "balanced", "detailed")][string]$OutputMode = "compact",
         [ValidateRange(0, 3600)][int]$HeartbeatSeconds = 30,
         [ValidateSet("Host", "Ansi", "Always", "Auto", "Never")][string]$ColorMode = "Host",
-        [switch]$Json
+        [switch]$Json,
+        [ValidateSet('Auto', 'Economy', 'Balanced', 'Quality')][string]$ModelTier
     )
 
     if (($RequalificationDryRun -and [string]::IsNullOrWhiteSpace($RequalifyExternalRefChange)) -or
@@ -4917,6 +4954,13 @@ function Invoke-ReviewLoopCore {
         return Invoke-ReviewLoopExternalRefRequalification -State $state -StatePath $statePath `
             -RepoPath $repo -EvidencePath $RequalifyExternalRefChange -DryRun:$RequalificationDryRun
     }
+    $modelSettings = Get-ReviewLoopObjectProperty $state -Name ModelSettings
+    if ($resumed) {
+        if ($ModelTier -and $ModelTier -ne 'Auto' -and $ModelTier -ne $modelSettings.Tier) {
+            throw 'A different model tier requires -NewRun. Omit -ModelTier to resume the existing checkpoint.'
+        }
+        if ($null -ne $modelSettings) { $config['__ModelDefaults'] = $modelSettings.Roles }
+    }
     $activeCall = Get-ReviewLoopObjectProperty -Object $state -Name ActiveRoleCall
     $identityFailure = Get-ReviewLoopObjectProperty -Object $activeCall -Name RepositoryIdentityFailure
     if ($null -ne $identityFailure) {
@@ -4958,6 +5002,7 @@ function Invoke-ReviewLoopCore {
         $paths.RunRoot = Split-Path -Parent $statePath
     }
 
+    $modelLimits = @()
     if ($null -eq $state) {
         if (-not (Test-ReviewLoopGitClean -RepoPath $repo)) {
             throw (New-ReviewLoopFailureException `
@@ -4967,6 +5012,18 @@ function Invoke-ReviewLoopCore {
                     "When the worktree is clean, run the same command again."
                 ))
         }
+        $selection = Get-ReviewLoopModelSelection -Config $config -RequestedTier $ModelTier
+        try {
+            $probe = Get-CodexModelProbe -CodexPath $CodexPath -ReadPlan:($selection.Tier -eq 'Auto')
+        }
+        catch {
+            if ($_.Exception.Data.Contains('ReviewLoopNextSteps')) { throw }
+            throw (New-ReviewLoopFailureException `
+                -Message "Could not verify model availability with the local Codex CLI. $($_.Exception.Message)" `
+                -NextSteps @('Check that the installed Codex CLI app-server starts and that Codex is signed in.'))
+        }
+        $modelSettings = Initialize-ReviewLoopModelSettings -Config $config -Selection $selection -Probe $probe
+        $modelLimits = $probe.Limits
         Initialize-ReviewLoopRunPaths -Paths $paths | Out-Null
         $statePath = $paths.StatePath
         $state = New-ReviewLoopState `
@@ -4975,6 +5032,7 @@ function Invoke-ReviewLoopCore {
             -ReviewBaseSetting $reviewBaseSetting `
             -ReviewBaseCommit $resolvedReviewBase `
             -ExecutionFingerprint $executionFingerprint `
+            -ModelSettings $modelSettings `
             -Speed $Speed `
             -RunRoot $paths.RunRoot
         $state.TaskContext = $TaskContext
@@ -5197,6 +5255,33 @@ function Invoke-ReviewLoopCore {
         Write-ReviewLoopStatus `
             -Message "$($config.Name) · $($state.Branch) · $runMode · $Speed · base $($state.ReviewBase) · HEAD $shortHead" `
             -Kind Progress
+    }
+    if ($null -ne $modelSettings) {
+        $modelSource = if ($resumed) { 'checkpoint' } else { $modelSettings.Source }
+        Write-ReviewLoopKeyValue -Name 'Model tier' -Value "$($modelSettings.Tier) · $modelSource"
+        $roleModels = foreach ($role in $script:ReviewLoopModelRoles) {
+            $effective = Get-ReviewLoopRoleConfig -Config $config -Role $role
+            $previous = if (-not $resumed -and $config.Roles.Count -gt 0 -and
+                -not $config.RoleOverrides.ContainsKey($role)) {
+                Get-ReviewLoopRoleConfig -Config $config -Role $role -IgnorePreset
+            }
+            $pair = "$($effective.Model)/$($effective.Thinking)"
+            if ($null -ne $previous -and "$($previous.Model)/$($previous.Thinking)" -cne $pair) {
+                $pair = "$($previous.Model)/$($previous.Thinking) -> $pair"
+            }
+            "$role $pair"
+        }
+        Write-ReviewLoopKeyValue -Name 'Models' -Value ($roleModels -join ' · ')
+        if ($modelLimits -and (Test-ReviewLoopOutputLevel -Minimum balanced)) {
+            $limitSummary = foreach ($limit in $modelLimits) {
+                if ($limit.ResetsAt -is [ValueType] -and $limit.ResetsAt -gt 0 -and $limit.ResetsAt -le 253402300799) {
+                    $reset = [DateTimeOffset]::FromUnixTimeSeconds($limit.ResetsAt).ToLocalTime()
+                    "$($limit.UsedPercent)% used, resets $($reset.ToString('g'))"
+                }
+                else { "$($limit.UsedPercent)% used" }
+            }
+            Write-ReviewLoopKeyValue -Name 'Codex allowance' -Value ($limitSummary -join ' · ')
+        }
     }
     if (-not [string]::IsNullOrWhiteSpace($previousSpeed)) {
         Write-ReviewLoopStatus `
@@ -5611,7 +5696,8 @@ function Invoke-CodexReviewLoop {
         [ValidateSet("compact", "balanced", "detailed")][string]$OutputMode = "compact",
         [ValidateRange(0, 3600)][int]$HeartbeatSeconds = 30,
         [ValidateSet("Host", "Ansi", "Always", "Auto", "Never")][string]$ColorMode = "Host",
-        [switch]$Json
+        [switch]$Json,
+        [ValidateSet('Auto', 'Economy', 'Balanced', 'Quality')][string]$ModelTier
     )
 
     Initialize-ReviewLoopConsole `

@@ -41,7 +41,8 @@ a `RepositoryPath` cannot be used for another repository.
 | `AutoCommit` | `$true` | Live-reloaded commit behavior |
 | `CommitMessagePrefix` | `Review-Loop` | Live-reloaded prefix for future verified commits |
 | `HostGates` | Detected checks | Required checks before every commit |
-| `Roles` | Pinned model settings | Model and reasoning level per role; live-reloaded at role boundaries |
+| `ModelTier` | User setting or `Auto` | Model and reasoning preset for new runs |
+| `RoleOverrides` | Empty | Explicit model and reasoning per role, live-reloaded at role boundaries |
 
 Relative `LogRoot` paths are resolved against the Codex Review Loop
 installation, not the current shell directory or reviewed repository.
@@ -88,8 +89,8 @@ fix, and commit boundaries:
   wins; otherwise legacy `CriticInterval = 0` stays disabled and any positive or
   missing legacy interval adopts `5`. Invalid legacy values remain errors.
   The old interval is no longer a scheduling setting. New profiles emit only
-  `CriticStartAfterReviews`. `Roles.Critic` continues to default to
-  `gpt-5.6-sol/high` and inherits the run speed.
+  `CriticStartAfterReviews`. The Critic uses the selected tier or its role
+  override and inherits the run speed.
 - `LessonsLearnedCommitThreshold` applies when the clean-pass completion gate
   is reached.
 - `ReviewAfterLessonsLearnedCommit` is captured when an eligible
@@ -108,7 +109,7 @@ fix, and commit boundaries:
   commit preparation. A pending commit keeps its complete sealed subject and
   body.
 - `HostGates` applies to future accepted patches.
-- `Roles` applies to future role calls.
+- `RoleOverrides` and explicit legacy role settings apply to future role calls.
 
 These settings are excluded from the execution fingerprint because changing
 them does not invalidate review, test, or verification evidence.
@@ -285,29 +286,47 @@ still be selected as `refs/heads/Auto`.
 Change `ReviewBase` when the branch should be compared with a different
 integration point.
 
-## Role and speed settings
+## Model tiers and speed
 
-New profiles contain these workflow and analysis roles:
+A new run uses the first configured selector in this order.
 
-- `Reviewer`
-- `LessonsLearned`
-- `Critic`
-- `Architect`
-- `Fixer`
+1. `-ModelTier Auto|Economy|Balanced|Quality`
+2. The profile's `ModelTier` setting
+3. `CODEX_REVIEW_LOOP_MODEL_TIER` in the process or Windows user environment
+4. `Auto`
 
-They also contain `ReviewClassifier`, a mechanical helper used only for
-ambiguous native review text. Its generated setting is `gpt-5.6-luna` with
-`low` reasoning. Existing profiles without this entry use that same default
-automatically.
+`Auto` uses Balanced for ChatGPT `prolite`, `pro`, and `promax` and Economy
+for Plus, Team, and Business. For an unspecified or unrecognized plan it reports
+the reason and uses Economy. Quality is an explicit choice.
 
-`LessonsLearned` uses `gpt-5.6-sol` with `high` reasoning. It runs only at the
-conditional completion gate and is read-only. Existing profiles without this
-entry use the same default automatically.
+| Role | Economy | Balanced | Quality |
+|---|---|---|---|
+| Reviewer | GPT-6.2 Sol / high | GPT-6.2 Sol / high | GPT-6.2 Astra / high |
+| Architect | GPT-6.2 Sol / medium | GPT-6.2 Sol / high | GPT-6.2 Astra / high |
+| Fixer | GPT-6.1 Sol / medium | GPT-6.1 Sol / high | GPT-6.1 Sol / high |
+| Critic | GPT-6 Luna / medium | GPT-6.2 Sol / medium | GPT-6.2 Sol / medium |
+| LessonsLearned | GPT-6.2 Sol / medium | GPT-6.2 Sol / medium | GPT-6.2 Sol / medium |
+| ReviewClassifier | GPT-6 Luna / low | GPT-6 Luna / low | GPT-6 Luna / low |
 
-Each entry contains:
+New profiles inherit the selected tier. To pin an individual role, set its
+`Model` ID and `Thinking` level in `RoleOverrides`.
 
-- `Model`: a model ID supported by the installed Codex CLI
-- `Thinking`: `low`, `medium`, `high`, `xhigh`, or `max`
+```powershell
+RoleOverrides = @{
+    Fixer = @{ Model = 'gpt-6.1-sol'; Thinking = 'high' }
+}
+```
+
+On new runs, matching former defaults in a legacy `Roles` block inherit the
+tier. Customized pairs remain effective. Use `RoleOverrides` to pin a pair
+that matches a former default. The profile file remains unchanged.
+
+A new run checks model and reasoning availability through the local Codex CLI
+and logs the effective settings. The checkpoint keeps the resolved tier and
+its role defaults across resume. A different tier requires `-NewRun`. Existing
+checkpoints without a tier keep their legacy profile behavior. Explicit role
+overrides are live for future calls. Interrupted calls retain their saved
+model and reasoning.
 
 `-Speed standard|fast` controls the service tier without changing models or
 reasoning levels. When resuming, omitting the parameter inherits the speed from

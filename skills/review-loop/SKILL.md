@@ -30,6 +30,12 @@ Add `-TaskContext $taskContext` for a new supplied task. Profiles and review bas
 are discovered automatically. Repeating the compatible command resumes its checkpoint;
 `-NewRun` starts another run and is unnecessary to refresh an exhausted repair round.
 
+Let new runs use the configured model tier. Pass `-ModelTier` with the requested
+value (Auto, Economy, Balanced, or Quality) when the user chooses one. Resume
+inherits the checkpoint's tier. A tier change requires an explicitly requested
+new run. If support is unclear, check local `-Help`. See `docs/configuration.md`
+in the tool checkout for tier settings.
+
 On resume, omit TaskContext to inherit the saved assignment. Replace it only for a
 user-authorized assignment change; an explicit empty value requests reconstruction.
 Use ReviewerInstructions for guidance needed on every native review. An explicit

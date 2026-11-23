@@ -110,6 +110,8 @@ function Get-CodexRoleArguments {
             # Global Codex options, including supplemental developer instructions,
             # must precede the review subcommand. A positional prompt remains
             # forbidden because it conflicts with --base.
+            [void]$arguments.Add("-c")
+            [void]$arguments.Add("review_model=$(ConvertTo-Json -InputObject $Model -Compress)")
             [void]$arguments.Add("review")
             [void]$arguments.Add("--base")
             [void]$arguments.Add($ReviewBase)
@@ -620,6 +622,102 @@ function Stop-ReviewLoopProcessTree {
     }
     catch {
         return $false
+    }
+}
+
+function Invoke-CodexModelProbeRequest {
+    param(
+        [System.Diagnostics.Process]$Process,
+        [System.Diagnostics.Stopwatch]$Clock,
+        [long]$Deadline,
+        [int]$Id,
+        [string]$Method,
+        [hashtable]$Parameters
+    )
+
+    $request = @{ id = $Id; method = $Method; params = $Parameters }
+    $Process.StandardInput.WriteLine(($request | ConvertTo-Json -Depth 6 -Compress))
+    while ($Clock.ElapsedMilliseconds -lt $Deadline) {
+        $read = $Process.StandardOutput.ReadLineAsync()
+        $remaining = [int][Math]::Max(0, $Deadline - $Clock.ElapsedMilliseconds)
+        if (-not $read.Wait($remaining) -or $null -eq $read.Result) { break }
+        try { $response = ConvertFrom-Json -InputObject $read.Result -AsHashtable -ErrorAction Stop }
+        catch { continue }
+        if ($response -isnot [System.Collections.IDictionary] -or $response['id'] -ne $Id) { continue }
+        if ($response.Contains('error') -or -not $response.Contains('result')) {
+            throw "Codex rejected the $Method request."
+        }
+        return $response['result']
+    }
+    throw "Codex did not answer $Method before the model preflight deadline."
+}
+
+function Get-CodexModelProbe {
+    param([string]$CodexPath, [switch]$ReadPlan)
+
+    $executable = Resolve-CodexCliExecutable -CodexPath $CodexPath
+    $info = New-CodexProcessStartInfo -CodexExecutable $executable `
+        -Arguments @('app-server', '--listen', 'stdio://')
+    Assert-ReviewLoopProcessCommandLine -StartInfo $info
+    $process = [System.Diagnostics.Process]::Start($info)
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        # App-server replies can contain account identifiers. Keep both raw streams out of logs.
+        $stderr = $process.StandardError.BaseStream.CopyToAsync([System.IO.Stream]::Null)
+        $process.StandardInput.AutoFlush = $true
+        $request = @{ Process = $process; Clock = $clock; Deadline = 15000 }
+        Invoke-CodexModelProbeRequest @request -Id 1 -Method 'initialize' -Parameters @{
+            clientInfo = @{ name = 'codex_review_loop'; version = '1' }
+        } | Out-Null
+        $process.StandardInput.WriteLine('{"method":"initialized"}')
+
+        $catalog = [System.Collections.Generic.Dictionary[string, string[]]]::new([StringComparer]::Ordinal)
+        $cursor = $null
+        $id = 1
+        do {
+            $page = Invoke-CodexModelProbeRequest @request -Id (++$id) -Method 'model/list' -Parameters @{
+                limit = 100; includeHidden = $true; cursor = $cursor
+            }
+            foreach ($entry in $page.data) {
+                if ($entry.model -is [string] -and $entry.model) {
+                    $catalog[$entry.model] = @($entry.supportedReasoningEfforts | ForEach-Object { $_.reasoningEffort })
+                }
+            }
+            $cursor = $page.nextCursor
+        } while ($cursor)
+        if ($catalog.Count -eq 0) { throw 'Codex returned an empty model catalog.' }
+
+        $plan = ''
+        $limits = @()
+        try {
+            $request.Deadline = $clock.ElapsedMilliseconds + 2500
+            if ($ReadPlan) {
+                $account = (Invoke-CodexModelProbeRequest @request -Id (++$id) -Method 'account/read' -Parameters @{
+                    refreshToken = $false
+                }).account
+                if ($account.type -eq 'chatgpt') { $plan = [string]$account.planType }
+            }
+            $response = Invoke-CodexModelProbeRequest @request -Id (++$id) -Method 'account/rateLimits/read' -Parameters @{}
+            $limits = @($response.rateLimits.primary, $response.rateLimits.secondary |
+                Where-Object { $null -ne $_ -and $null -ne $_.usedPercent } |
+                ForEach-Object { [pscustomobject]@{ UsedPercent = $_.usedPercent; ResetsAt = $_.resetsAt } })
+        }
+        catch {
+            # Account metadata is optional once the model catalog is available.
+        }
+        return [pscustomobject]@{ Catalog = $catalog; Plan = $plan; Limits = $limits }
+    }
+    finally {
+        try { $process.StandardInput.Close() }
+        catch [System.IO.IOException] { }
+        try {
+            if (-not $process.WaitForExit(1000) -and -not (Stop-ReviewLoopProcessTree -Process $process)) {
+                throw 'Codex model preflight process tree could not be stopped.'
+            }
+        }
+        finally {
+            $process.Dispose()
+        }
     }
 }
 

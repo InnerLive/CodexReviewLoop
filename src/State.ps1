@@ -426,7 +426,8 @@ function New-ReviewLoopState {
         [Parameter(Mandatory = $true)][string]$RunRoot,
         [string]$ReviewBaseSetting = "",
         [string]$ReviewBaseCommit = "",
-        [string]$ExecutionFingerprint = ""
+        [string]$ExecutionFingerprint = "",
+        $ModelSettings = $null
     )
 
     $repo = Resolve-ReviewLoopPath -Path $RepoPath -MustExist
@@ -444,6 +445,7 @@ function New-ReviewLoopState {
         ReviewBaseCommit = $ReviewBaseCommit
         ExecutionFingerprint = $ExecutionFingerprint
         Speed = $Speed
+        ModelSettings = $ModelSettings
         StartHead = Get-ReviewLoopGitValue -RepoPath $repo -Arguments @("rev-parse", "HEAD")
         CurrentHead = Get-ReviewLoopGitValue -RepoPath $repo -Arguments @("rev-parse", "HEAD")
         Stage = "initialized"
@@ -495,6 +497,15 @@ function Test-ReviewLoopState {
 
     if ([string]$State.SchemaVersion -notin @("1.0", "2.0")) {
         throw "Unknown state version: $($State.SchemaVersion)"
+    }
+    $models = Get-ReviewLoopObjectProperty $State -Name ModelSettings
+    if ($null -ne $models) {
+        if ($models.Tier -notin @('Economy', 'Balanced', 'Quality')) {
+            throw 'Checkpoint contains an invalid model tier.'
+        }
+        foreach ($role in $script:ReviewLoopModelRoles) {
+            Assert-ReviewLoopRoleModel -Role $role -Value $models.Roles.$role
+        }
     }
     if ([string]$State.SchemaVersion -eq "2.0") {
         foreach ($name in @("TaskContext", "ArchitectWork", "ActiveWorkIds", "ActiveFixAttempt",

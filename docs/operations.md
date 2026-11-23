@@ -133,6 +133,7 @@ pwsh -File C:\Tools\CodexReviewLoop\codex-review-loop.ps1 `
 | `-TaskContext` | Optional; inherited on resume | Shared original assignment; without one, the Architect reconstructs it from repository evidence |
 | `-ReviewerInstructions` | Profile value or empty | Override supplemental native Reviewer developer instructions; an explicit empty string disables the profile value |
 | `-Speed` | `standard` (default), `fast` | Global Codex service tier |
+| `-ModelTier` | Profile, user environment, or `Auto` | Choose `Auto`, `Economy`, `Balanced`, or `Quality` for a new run |
 | `-CodexPath` | Auto-detected | Use a specific Codex CLI executable |
 | `-NewRun` | Off | Start a new run while retaining the finding ledger |
 | `-OutputMode` | `compact` (default), `balanced`, `detailed` | Terminal detail |
@@ -239,6 +240,11 @@ only a checkpoint with that same setting; `-NewRun` always resolves a fresh
 base. The base commit recorded at run start remains pinned and must still
 exist. The recorded speed is inherited unless an explicit `-Speed
 standard|fast` selects a new speed for subsequent calls in the same checkpoint.
+The recorded model tier and role defaults are inherited on resume. Use
+`-NewRun -ModelTier <tier>` to start with a different tier. A new run stops
+in preflight if the CLI cannot list models or a required model or reasoning
+level is unavailable. Check the CLI version and the account's model access,
+then choose a compatible tier or a role override as needed.
 If the invocation used `-ReviewerInstructions`, pass the same value again
 when resuming. Changing or omitting it requalifies existing review and
 clean-pass evidence before the loop can complete.
@@ -353,7 +359,8 @@ $status = .\operator-status.ps1 $runRoot | ConvertFrom-Json
 
 The public `Get-ReviewLoopOperatorStatus` function returns the same object;
 the script emits one compact JSON document, or a JSON error with exit code 1.
-`Saved` contains checkpoint facts: run identity, phase, active role, HEAD,
+`Saved` contains checkpoint facts: run identity, phase, model tier when
+recorded, active role, HEAD,
 review cycle, invocation review count, candidate/commit/recovery summaries and
 an actually saved pause. Unrecorded facts are omitted, including the invocation
 budget limit and remaining budget. No profile or transcript reconstruction fills
@@ -521,8 +528,8 @@ external patches, or automatically resume while the reason persists.
 | Status | Exit code | Meaning |
 |---|---:|---|
 | `completed` | `0` | The clean gate was reached and any eligible lessons-learned phase completed; configured post-commit reviews also passed when required |
-| Invocation error | `1` | Validation or preflight failed before a run checkpoint was created |
-| `failed` | `2` | An initialized run failed; its latest checkpoint is preserved |
+| Invocation error | `1` | The CLI invocation is missing required input |
+| `failed` | `2` | Preflight or subsequent execution failed. If a checkpoint exists, it is preserved |
 | `limit_reached` | `4` | The configured per-invocation review budget was used; run the same command to continue |
 | `paused` | `5` | An Operator-requested safe halt was reached; address its reason and explicitly resume the saved continuation |
 

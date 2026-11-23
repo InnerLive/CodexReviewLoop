@@ -146,14 +146,9 @@ uses `codex review --base`; it receives no positional prompt, schema, JSONL
 switch, or output-file switch. Supplemental Reviewer guidance may only use its
 supported developer-instructions setting.
 
-| Role | Model | Reasoning |
-|---|---|---|
-| Reviewer | `gpt-5.6-sol` | `high` |
-| LessonsLearned | `gpt-5.6-sol` | `high` |
-| Critic | `gpt-5.6-sol` | `high` |
-| Architect | `gpt-5.6-sol` | `high` |
-| Fixer | `gpt-5.6-sol` | `high` |
-| ReviewClassifier | `gpt-5.6-luna` | `low` |
+Resolve role models and reasoning through the central preset configuration in
+`src/Common.ps1`. See [model tiers](docs/configuration.md#model-tiers-and-speed)
+for selection, profile overrides, and checkpoint behavior.
 
 - Analysis roles must leave HEAD, index, tracked files, and untracked files
   unchanged.

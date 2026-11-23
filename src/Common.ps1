@@ -751,21 +751,12 @@ function New-ReviewLoopProfile {
 $($hostGates -join "`n")
     )
 
-    # Role settings:
-    # - Model: a model ID supported by the installed Codex CLI.
-    # - Thinking: low, medium, high, xhigh, or max.
-    # ReviewClassifier is a mechanical helper used only when the native review
-    # text is ambiguous. Existing profiles without it use gpt-5.6-luna/low.
-    # Existing profiles without LessonsLearned use gpt-5.6-sol/high.
-    # Settings are reloaded at safe role boundaries while a run is active.
-    Roles = @{
-        Reviewer = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
-        ReviewClassifier = @{ Model = 'gpt-5.6-luna'; Thinking = 'low' }
-        LessonsLearned = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
-        Critic = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
-        Architect = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
-        Fixer = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
-    }
+    # Optional model tier for new runs: Auto, Economy, Balanced, or Quality.
+    # Omit to inherit CODEX_REVIEW_LOOP_MODEL_TIER, then Auto.
+    # ModelTier = 'Auto'
+
+    # Optional live overrides for individual roles. Each entry sets Model and Thinking.
+    RoleOverrides = @{}
 }
 "@
 
@@ -833,7 +824,7 @@ function Import-ReviewLoopConfig {
             -RepoPath (Get-ReviewLoopRepositoryRoot -RepoPath $RepoPath)
     }
     $config = Import-PowerShellDataFile -LiteralPath $absolute
-    $required = @("Name", "ReviewBase", "LogRoot", "Roles", "HostGates")
+    $required = @("Name", "ReviewBase", "LogRoot", "HostGates")
     foreach ($name in $required) {
         if (-not $config.ContainsKey($name)) {
             throw "Configuration does not contain '$name': $absolute"
@@ -855,6 +846,8 @@ function Import-ReviewLoopConfig {
         AutoCommit = $true
         CommitMessagePrefix = "Review-Loop"
         ReviewerInstructions = ""
+        Roles = @{}
+        RoleOverrides = @{}
     }
     if ($config.ContainsKey("CriticInterval")) {
         $legacy = $config.CriticInterval
@@ -896,8 +889,8 @@ function Assert-ReviewLoopConfigValues {
         ([string]$Config.Name).IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0) {
         throw "Configuration value 'Name' must be a safe directory name."
     }
-    if ($Config.Roles -isnot [System.Collections.IDictionary]) {
-        throw "Configuration value 'Roles' must be a hashtable."
+    if ($Config.ContainsKey('ModelTier')) {
+        [void](ConvertTo-ReviewLoopModelTier $Config.ModelTier 'profile ModelTier')
     }
     if ($Config.ReviewerInstructions -isnot [string]) {
         throw "Configuration value 'ReviewerInstructions' must be a string."
@@ -938,14 +931,18 @@ function Assert-ReviewLoopConfigValues {
         $Config.CriticStartAfterReviews -lt 0 -or $Config.CriticStartAfterReviews -gt [int]::MaxValue) {
         throw "Configuration value 'CriticStartAfterReviews' must be a non-negative integer."
     }
-    $roles = @(
-        "Reviewer", "ReviewClassifier", "LessonsLearned", "Critic",
-        "Architect", "Fixer"
-    )
-    foreach ($role in $roles) {
-        $roleConfig = Get-ReviewLoopRoleConfig -Config $Config -Role $role
-        if ([string]$roleConfig.Thinking -notin @("low", "medium", "high", "xhigh", "max")) {
-            throw "Role '$role' contains unsupported Thinking '$($roleConfig.Thinking)'."
+    foreach ($key in @('Roles', 'RoleOverrides')) {
+        if (-not $Config.ContainsKey($key)) { continue }
+        if ($Config[$key] -isnot [hashtable]) {
+            throw "Configuration value '$key' must be a hashtable."
+        }
+        foreach ($role in $Config[$key].Keys) {
+            if ($role -in $script:ReviewLoopModelRoles -or ($key -eq 'Roles' -and $role -eq 'PointFixer')) {
+                Assert-ReviewLoopRoleModel -Role $role -Value $Config[$key][$role]
+            }
+            elseif ($key -eq 'RoleOverrides') {
+                throw "RoleOverrides contains unknown role '$role'."
+            }
         }
     }
 
@@ -1047,7 +1044,8 @@ $script:ReviewLoopLiveConfigKeys = @(
     "AutoCommit",
     "CommitMessagePrefix",
     "HostGates",
-    "Roles"
+    "Roles",
+    "RoleOverrides"
 )
 
 function Get-ReviewLoopInactivityTimeoutSeconds {
@@ -1115,7 +1113,7 @@ function Get-ReviewLoopExecutionProfileText {
     }
     $executionSettings = @{}
     foreach ($key in $profile.Keys) {
-        if ([string]$key -notin $script:ReviewLoopLiveConfigKeys -and $key -ne "CriticInterval") {
+        if ([string]$key -notin $script:ReviewLoopLiveConfigKeys -and $key -notin @('CriticInterval', 'ModelTier')) {
             $executionSettings[$key] = $profile[$key]
         }
     }
@@ -1259,7 +1257,7 @@ function Write-ReviewLoopLiveConfigChanges {
             "HostGates" {
                 Write-ReviewLoopHostGateConfigChange -Before $change.Before -After $change.After
             }
-            "Roles" {
+            { $_ -in @('Roles', 'RoleOverrides') } {
                 Write-ReviewLoopRoleConfigChange -Before $change.Before -After $change.After
             }
             default {
@@ -1317,6 +1315,10 @@ function Update-ReviewLoopLiveConfig {
     foreach ($key in $script:ReviewLoopLiveConfigKeys) {
         $beforeValue = $Config[$key]
         $afterValue = $latest[$key]
+        if ($key -in @('Roles', 'RoleOverrides')) {
+            $beforeValue ??= @{}
+            $afterValue ??= @{}
+        }
         $beforeFingerprint = ConvertTo-ReviewLoopFingerprintData -Value $beforeValue
         $afterFingerprint = ConvertTo-ReviewLoopFingerprintData -Value $afterValue
         if ($beforeFingerprint -eq $afterFingerprint) {
@@ -1380,49 +1382,103 @@ function Get-ReviewLoopExecutionFingerprint {
     return Get-ReviewLoopSha256 ($records -join "`n")
 }
 
+$script:ReviewLoopModelRoles = @('Reviewer', 'Architect', 'Fixer', 'Critic', 'LessonsLearned', 'ReviewClassifier')
+
+function ConvertTo-ReviewLoopModelTier {
+    param($Value, [string]$Source)
+
+    foreach ($tier in @('Auto', 'Economy', 'Balanced', 'Quality')) {
+        if ($Value -is [string] -and $Value -eq $tier) { return $tier }
+    }
+    throw "$Source must be Auto, Economy, Balanced, or Quality."
+}
+
+function Get-ReviewLoopModelSelection {
+    param([hashtable]$Config, [string]$RequestedTier)
+
+    if ($RequestedTier) {
+        return @{ Tier = (ConvertTo-ReviewLoopModelTier $RequestedTier '-ModelTier'); Source = 'command line' }
+    }
+    if ($Config.ContainsKey('ModelTier')) {
+        return @{ Tier = (ConvertTo-ReviewLoopModelTier $Config.ModelTier 'profile ModelTier'); Source = 'profile' }
+    }
+    $name = 'CODEX_REVIEW_LOOP_MODEL_TIER'
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ([string]::IsNullOrEmpty($value)) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'User')
+    }
+    if (-not [string]::IsNullOrEmpty($value)) {
+        return @{ Tier = (ConvertTo-ReviewLoopModelTier $value $name); Source = $name }
+    }
+    return @{ Tier = 'Auto'; Source = 'default' }
+}
+
+function Get-ReviewLoopPresetRoles {
+    param([ValidateSet('Economy', 'Balanced', 'Quality')][string]$Tier)
+
+    $analysisModel = if ($Tier -eq 'Quality') { 'gpt-6.2-astra' } else { 'gpt-6.2-sol' }
+    $workingEffort = if ($Tier -eq 'Economy') { 'medium' } else { 'high' }
+    $criticModel = if ($Tier -eq 'Economy') { 'gpt-6-luna' } else { 'gpt-6.2-sol' }
+    return [ordered]@{
+        Reviewer = @{ Model = $analysisModel; Thinking = 'high' }
+        Architect = @{ Model = $analysisModel; Thinking = $workingEffort }
+        Fixer = @{ Model = 'gpt-6.1-sol'; Thinking = $workingEffort }
+        Critic = @{ Model = $criticModel; Thinking = 'medium' }
+        LessonsLearned = @{ Model = 'gpt-6.2-sol'; Thinking = 'medium' }
+        ReviewClassifier = @{ Model = 'gpt-6-luna'; Thinking = 'low' }
+    }
+}
+
+function Get-ReviewLoopLegacyRoleDefault {
+    param([string]$Role)
+
+    if ($Role -eq 'ReviewClassifier') {
+        return @{ Model = 'gpt-5.6-luna'; Thinking = 'low' }
+    }
+    return @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
+}
+
+function Assert-ReviewLoopRoleModel {
+    param([string]$Role, $Value)
+
+    if ($Value.Model -isnot [string] -or [string]::IsNullOrWhiteSpace($Value.Model) -or
+        $Value.Model -match '[\r\n]' -or $Value.Thinking -isnot [string] -or
+        $Value.Thinking -notin @('low', 'medium', 'high', 'xhigh', 'max')) {
+        throw "Role '$Role' requires a model ID and a supported Thinking value (low, medium, high, xhigh, max)."
+    }
+}
+
 function Get-ReviewLoopRoleConfig {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Config,
-        [Parameter(Mandatory = $true)][string]$Role
+        [Parameter(Mandatory = $true)][string]$Role,
+        [switch]$IgnorePreset
     )
 
-    $configuredRole = $Role
-    if (-not $Config.Roles.ContainsKey($configuredRole)) {
-        $defaultRole = switch ($Role) {
-            "ReviewClassifier" {
-                @{ Model = "gpt-5.6-luna"; Thinking = "low" }
-            }
-            "LessonsLearned" {
-                @{ Model = "gpt-5.6-sol"; Thinking = "high" }
-            }
-            "Critic" {
-                @{ Model = "gpt-5.6-sol"; Thinking = "high" }
-            }
-            default { $null }
-        }
-        if ($null -ne $defaultRole) {
-            return $defaultRole
-        }
-        $legacyRole = switch ($Role) {
-            "Fixer" { "PointFixer" }
-            default { "" }
-        }
-        if (-not [string]::IsNullOrWhiteSpace($legacyRole) -and
-            $Config.Roles.ContainsKey($legacyRole)) {
-            $configuredRole = $legacyRole
-        }
-        else {
-            throw "Role '$Role' is missing from the configuration."
-        }
+    $overrides = $Config['RoleOverrides']
+    if ($null -ne $overrides -and $overrides.ContainsKey($Role) -and -not $IgnorePreset) {
+        return $overrides[$Role]
     }
-
-    $roleConfig = $Config.Roles[$configuredRole]
-    foreach ($key in @("Model", "Thinking")) {
-        if (-not $roleConfig.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string]$roleConfig[$key])) {
-            throw "Role '$Role' does not contain '$key'."
-        }
+    $roles = $Config['Roles']
+    $legacy = if ($null -ne $roles) {
+        if ($Role -eq 'Fixer' -and -not $roles.ContainsKey($Role)) { $roles['PointFixer'] }
+        else { $roles[$Role] }
     }
-    return $roleConfig
+    $default = Get-ReviewLoopLegacyRoleDefault $Role
+    $defaults = $Config['__ModelDefaults']
+    $preset = if ($null -ne $defaults -and -not $IgnorePreset) {
+        if ($defaults -is [System.Collections.IDictionary]) { $defaults[$Role] }
+        else { Get-ReviewLoopObjectProperty -Object $defaults -Name $Role }
+    }
+    if ($null -ne $legacy) {
+        $wasDefault = $legacy.Model -ceq $default.Model -and (
+            $legacy.Thinking -eq $default.Thinking -or ($Role -eq 'Architect' -and $legacy.Thinking -eq 'max'))
+        if ($null -eq $preset -or -not $wasDefault) { return $legacy }
+    }
+    if ($null -ne $preset) { return $preset }
+    if ($Role -in @('ReviewClassifier', 'LessonsLearned', 'Critic')) { return $default }
+    if ($IgnorePreset) { return $null }
+    throw "Role '$Role' is missing from the configuration."
 }
 
 function Get-ReviewLoopProcessCommandLine {

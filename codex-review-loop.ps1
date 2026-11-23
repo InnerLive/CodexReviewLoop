@@ -62,6 +62,11 @@ New runs default to standard. A resumed checkpoint keeps its recorded speed
 when this parameter is omitted; an explicit value changes the speed for
 subsequent role and thread-resume calls in that checkpoint.
 
+.PARAMETER ModelTier
+Model and reasoning preset for a new run: Auto, Economy, Balanced, or Quality.
+An explicit value overrides the profile and CODEX_REVIEW_LOOP_MODEL_TIER.
+Auto selects a preset from the active ChatGPT plan. Resume uses the checkpoint.
+
 .PARAMETER CodexPath
 Optional path to a specific Codex CLI executable. When omitted, the installed
 Codex CLI is resolved automatically.
@@ -194,7 +199,10 @@ param(
     [switch]$Json,
 
     [Alias("h")]
-    [switch]$Help
+    [switch]$Help,
+
+    [ValidateSet('Auto', 'Economy', 'Balanced', 'Quality')]
+    [string]$ModelTier
 )
 
 $ErrorActionPreference = "Stop"
@@ -246,6 +254,9 @@ $arguments = @{
 }
 if ($PSBoundParameters.ContainsKey("Speed")) {
     $arguments.Speed = $Speed
+}
+if ($PSBoundParameters.ContainsKey('ModelTier')) {
+    $arguments.ModelTier = $ModelTier
 }
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
     $arguments.ConfigPath = $ConfigPath

@@ -539,6 +539,12 @@ function Invoke-ConfiguredCodexRole {
         }
     }
     if ($null -ne $pending) {
+        $savedModel = Get-ReviewLoopObjectProperty $pending -Name Model
+        $savedThinking = Get-ReviewLoopObjectProperty $pending -Name Thinking
+        if ($pending.Role -eq $Role -and $pending.CallId -eq $CallId -and $savedModel -and $savedThinking) {
+            $roleConfig = @{ Model = $savedModel; Thinking = $savedThinking }
+            Assert-ReviewLoopRoleModel -Role $Role -Value $roleConfig
+        }
         $effectiveThreadId = [string](Get-ReviewLoopObjectProperty `
             -Object $pending -Name "ThreadId" -Default "")
         if ([string]::IsNullOrWhiteSpace($effectiveThreadId)) {

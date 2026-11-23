@@ -272,7 +272,7 @@ Describe "Codex Review Loop module" -Tags @("Fast", "FullLocal") {
         @($trackedProfiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count | Should Be 0
     }
 
-    It "defines every planned role in generated profiles" {
+    It "generates profiles that inherit central model settings" {
         $repo = New-TestRepo (Join-Path $TestDrive "role-profile-repo")
         $profilePath = Join-Path $TestDrive "generated\roles.psd1"
         $module = Get-Module CodexReviewLoop
@@ -285,9 +285,50 @@ Describe "Codex Review Loop module" -Tags @("Fast", "FullLocal") {
         $profile.ReviewAfterLessonsLearnedCommit | Should Be $false
         $profile.CriticStartAfterReviews | Should Be 5
         $profile.ContainsKey('CriticInterval') | Should Be $false
-        $profile.Roles.Keys.Count | Should Be 6
-        @($profile.Roles.Keys | Sort-Object) | Should Be @(
-            "Architect", "Critic", "Fixer", "LessonsLearned", "ReviewClassifier", "Reviewer")
+        $profile.ContainsKey('Roles') | Should Be $false
+        $profile.ContainsKey('ModelTier') | Should Be $false
+        $profile.RoleOverrides.Count | Should Be 0
+    }
+
+    It 'selects model tiers with the configured precedence' {
+        $previous = $env:CODEX_REVIEW_LOOP_MODEL_TIER
+        try {
+            $env:CODEX_REVIEW_LOOP_MODEL_TIER = 'Quality'
+            & (Get-Module CodexReviewLoop) {
+                (Get-ReviewLoopModelSelection @{}).Tier | Should Be 'Quality'
+                (Get-ReviewLoopModelSelection @{ ModelTier = 'balanced' }).Tier | Should Be 'Balanced'
+                (Get-ReviewLoopModelSelection @{ ModelTier = 'Balanced' } 'Auto').Tier | Should Be 'Auto'
+            }
+        }
+        finally { $env:CODEX_REVIEW_LOOP_MODEL_TIER = $previous }
+    }
+
+    It 'resolves all preset pairs, migrates shipped combinations, and preserves explicit overrides' {
+        & (Get-Module CodexReviewLoop) {
+            $expected = @{
+                Economy = @('gpt-6.2-sol/high', 'gpt-6.2-sol/medium', 'gpt-6.1-sol/medium', 'gpt-6-luna/medium', 'gpt-6.2-sol/medium', 'gpt-6-luna/low')
+                Balanced = @('gpt-6.2-sol/high', 'gpt-6.2-sol/high', 'gpt-6.1-sol/high', 'gpt-6.2-sol/medium', 'gpt-6.2-sol/medium', 'gpt-6-luna/low')
+                Quality = @('gpt-6.2-astra/high', 'gpt-6.2-astra/high', 'gpt-6.1-sol/high', 'gpt-6.2-sol/medium', 'gpt-6.2-sol/medium', 'gpt-6-luna/low')
+            }
+            $original = @{ Model = 'gpt-5.6-sol'; Thinking = 'high' }
+            $profile = @{ Roles = @{
+                Reviewer = $original
+                Architect = @{ Model = 'gpt-5.6-sol'; Thinking = 'max' }
+                PointFixer = $original
+            } }
+            foreach ($tier in $expected.Keys) {
+                $profile.__ModelDefaults = Get-ReviewLoopPresetRoles -Tier $tier
+                $actual = foreach ($role in $script:ReviewLoopModelRoles) {
+                    $settings = Get-ReviewLoopRoleConfig -Config $profile -Role $role
+                    "$($settings.Model)/$($settings.Thinking)"
+                }
+                ($actual -join ' ') | Should Be ($expected[$tier] -join ' ')
+            }
+            $profile.Roles.Critic = @{ Model = 'gpt-5.6-sol'; Thinking = 'xhigh' }
+            $profile.RoleOverrides = @{ Fixer = $original }
+            (Get-ReviewLoopRoleConfig -Config $profile -Role Critic).Thinking | Should Be 'xhigh'
+            (Get-ReviewLoopRoleConfig -Config $profile -Role Fixer).Model | Should Be 'gpt-5.6-sol'
+        }
     }
 }
 
@@ -428,7 +469,7 @@ Describe "Optional profiles and command help" -Tags @("Static", "FullLocal") {
         (Split-Path -Leaf $resolved) | Should Be "automatic-profile-repo-001.psd1"
         (Test-Path -LiteralPath $resolved -PathType Leaf) | Should Be $true
         $content = Get-Content -Raw -LiteralPath $resolved
-        $content | Should Match "# Role settings:"
+        $content | Should Match "# Optional model tier for new runs:"
         $content | Should Match "# Host gates"
         $content | Should Match "TargetedTestRepositoryChanges"
         $content | Should Match "RestoreMatching"
@@ -450,7 +491,7 @@ Describe "Optional profiles and command help" -Tags @("Static", "FullLocal") {
         $profile.LessonsLearnedCommitThreshold | Should Be 6
         $profile.ReviewAfterLessonsLearnedCommit | Should Be $false
         $profile.TargetedTestRepositoryChanges.Mode | Should Be "Fail"
-        $profile.Roles.Keys.Count | Should Be 6
+        $profile.RoleOverrides.Count | Should Be 0
         @($profile.HostGates).Count | Should Be 1
         $imported = & $module {
             param($path)
@@ -1150,6 +1191,7 @@ Describe "Global CLI arguments" -Tags @("Fast", "FullLocal") {
         @($args | Where-Object { $_ -eq "--output-schema" }).Count | Should Be 0
         @($args | Where-Object { $_ -eq "-o" }).Count | Should Be 0
         ($args -contains "--yolo") | Should Be $true
+        ($args -contains 'review_model="m"') | Should Be $true
     }
 
     It "passes multiline quoted Unicode reviewer instructions as TOML-compatible JSON" {
@@ -3009,6 +3051,55 @@ Describe "End-to-end orchestration with fake Codex" -Tags @("Orchestration") {
         ($result.NextSteps -join "`n") | Should Match "FilePath"
         ($result.NextSteps -join "`n") | Should Match "same command"
         Test-Path -LiteralPath $env:CODEX_REVIEW_LOOP_FAKE_LOG | Should Be $false
+    }
+
+    It 'selects Balanced for Pro and keeps the checkpoint models on resume' {
+        $content = (Get-Content -Raw -LiteralPath $configPath).
+            Replace('Model = "fake"; Thinking = "high"', 'Model = "gpt-5.6-sol"; Thinking = "high"').
+            Replace('CleanPassesRequired = 1', 'CleanPassesRequired = 2').
+            Replace('MaxReviewCycles = 6', 'MaxReviewCycles = 1')
+        Set-Content -LiteralPath $configPath -Value $content -Encoding UTF8
+        Write-FakeResultSequence -Path $env:CODEX_REVIEW_LOOP_FAKE_RESULT_SEQUENCE -Results @('No findings.', 'No findings.')
+        $previousPlan = $env:CODEX_REVIEW_LOOP_FAKE_PLAN
+        $previousModels = $env:CODEX_REVIEW_LOOP_FAKE_MODELS
+        try {
+            $env:CODEX_REVIEW_LOOP_FAKE_PLAN = 'pro'
+            $first = Invoke-CodexReviewLoop -RepoPath $repo -ConfigPath $configPath -CodexPath $fakeCodex -ModelTier Auto -Json
+            $first.Status | Should Be 'limit_reached'
+            $saved = Read-ReviewLoopState $first.StatePath
+            $saved.ModelSettings.Tier | Should Be 'Balanced'
+            $saved.ModelSettings.Roles.Fixer.Model | Should Be 'gpt-6.1-sol'
+            (Get-ReviewLoopOperatorStatus $first.RunRoot).Saved.ModelTier | Should Be 'Balanced'
+            $env:CODEX_REVIEW_LOOP_FAKE_PLAN = 'plus'
+            $env:CODEX_REVIEW_LOOP_FAKE_MODELS = 'fake'
+            $rejected = Invoke-CodexReviewLoop -RepoPath $repo -ConfigPath $configPath -CodexPath $fakeCodex -ModelTier Quality -Json
+            $rejected.Reason | Should Match 'requires -NewRun'
+            $resumed = Invoke-CodexReviewLoop -RepoPath $repo -ConfigPath $configPath -CodexPath $fakeCodex -Json
+            $resumed.Status | Should Be 'completed'
+            $resumed.StatePath | Should Be $first.StatePath
+            $reviews = @((Read-ReviewLoopState $resumed.StatePath).RoleCalls | Where-Object Role -eq 'Reviewer')
+            ($reviews.Model -join ' ') | Should Be 'gpt-6.2-sol gpt-6.2-sol'
+        }
+        finally {
+            $env:CODEX_REVIEW_LOOP_FAKE_PLAN = $previousPlan
+            $env:CODEX_REVIEW_LOOP_FAKE_MODELS = $previousModels
+        }
+    }
+
+    It 'rejects an unavailable model tier before creating a run checkpoint' {
+        $previous = $env:CODEX_REVIEW_LOOP_FAKE_MODELS
+        try {
+            $env:CODEX_REVIEW_LOOP_FAKE_MODELS = 'fake,gpt-6.2-sol,gpt-6-luna'
+            $content = (Get-Content -Raw -LiteralPath $configPath).Replace(
+                'Fixer = @{ Model = "fake"; Thinking = "high" }',
+                'Fixer = @{ Model = "gpt-5.6-sol"; Thinking = "high" }')
+            Set-Content -LiteralPath $configPath -Value $content -Encoding UTF8
+            $failure = Invoke-CodexReviewLoop -RepoPath $repo -ConfigPath $configPath -CodexPath $fakeCodex -ModelTier Economy -NewRun -Json
+            $failure.Status | Should Be 'failed'
+            $failure.Reason | Should Match 'Fixer \(gpt-6\.1-sol/medium\)'
+            $failure.StatePath | Should BeNullOrEmpty
+        }
+        finally { $env:CODEX_REVIEW_LOOP_FAKE_MODELS = $previous }
     }
 
     It "changes speed on the same checkpoint when explicitly requested" {

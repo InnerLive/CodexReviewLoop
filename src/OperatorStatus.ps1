@@ -123,6 +123,8 @@ function Get-ReviewLoopOperatorStatus {
     $identityText = ConvertTo-ReviewLoopJsonCompact $identity
     $terminal = Read-ReviewLoopTerminalChanges -RunRoot $RunRoot -RunKey (Get-ReviewLoopSha256 $identityText) -Since $Since
     $saved = [ordered]@{ Run = $identity; Status = $state.Status; Phase = $state.Stage }
+    $models = Get-ReviewLoopObjectProperty $state -Name ModelSettings
+    if ($null -ne $models) { $saved.ModelTier = $models.Tier }
     foreach ($name in @('UpdatedAt','ReviewCycle','ReviewCyclesThisInvocation','CurrentHead')) {
         $value = Get-ReviewLoopObjectProperty $state -Name $name
         if ($null -ne $value) { $saved[$name] = $value }

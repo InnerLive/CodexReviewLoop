@@ -54,6 +54,34 @@ $inputReader = [System.IO.StreamReader]::new(
     [Console]::OpenStandardInput(),
     [System.Text.UTF8Encoding]::new($false),
     $false)
+if ($arguments[0] -eq 'app-server') {
+    try {
+        while ($null -ne ($line = $inputReader.ReadLine())) {
+            $request = ConvertFrom-Json -InputObject $line
+            if ($null -eq $request.id) { continue }
+            $result = switch ($request.method) {
+                'initialize' { @{ userAgent = 'fake-codex' } }
+                'account/read' {
+                    $plan = if (Test-Path Env:CODEX_REVIEW_LOOP_FAKE_PLAN) { $env:CODEX_REVIEW_LOOP_FAKE_PLAN } else { 'plus' }
+                    @{ account = @{ type = 'chatgpt'; planType = $plan } }
+                }
+                'model/list' {
+                    $models = if ($env:CODEX_REVIEW_LOOP_FAKE_MODELS) {
+                        $env:CODEX_REVIEW_LOOP_FAKE_MODELS -split ','
+                    }
+                    else { @('fake', 'gpt-5.6-sol', 'gpt-5.6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-luna') }
+                    $efforts = @('low', 'medium', 'high', 'xhigh', 'max' | ForEach-Object { @{ reasoningEffort = $_ } })
+                    @{ data = @($models | ForEach-Object { @{ model = $_; supportedReasoningEfforts = $efforts } }); nextCursor = $null }
+                }
+                'account/rateLimits/read' { @{ rateLimits = $null } }
+                default { throw "Unexpected FakeCodex app-server request '$($request.method)'." }
+            }
+            [Console]::WriteLine((@{ id = $request.id; result = $result } | ConvertTo-Json -Depth 10 -Compress))
+        }
+    }
+    finally { $inputReader.Dispose() }
+    exit 0
+}
 try {
     $prompt = $inputReader.ReadToEnd()
 }

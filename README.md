@@ -11,7 +11,8 @@ into useful project guidance.
 ## Set up once
 
 You need Windows, PowerShell 7, Git, and an installed Codex CLI that you have
-signed in to.
+signed in to. GPT-6.2 model tiers require Codex CLI 0.166.0 or later and access
+to the selected models.
 
 Clone this repository wherever you want to keep it, open PowerShell in that
 folder, and run:
@@ -34,6 +35,10 @@ In the project where Codex has been working, just say:
 Codex uses the current task to prepare the review and finds the tool through
 the installed skill. You do not need to provide a path, name the skill, or
 write a command. Existing compatible runs resume automatically.
+
+New runs select a model tier from the command line, profile, personal setting,
+or ChatGPT plan. Ask for Economy, Balanced, or Quality to select a tier for one
+new run. [Configure model tiers](docs/configuration.md#model-tiers-and-speed).
 
 The Architect keeps the overall goal and necessary work in view across rounds.
 You can also start without describing a task: it first examines the changes,
