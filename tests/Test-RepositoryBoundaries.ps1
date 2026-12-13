@@ -30,6 +30,13 @@ try {
         if ($paths.Count -ne 4 -or '未追跡.txt' -cnotin $paths -or 'Übung mit Leerzeichen.txt' -cnotin $paths) {
             throw 'Lost or quoted Git paths.'
         }
+        # A legacy Windows console code page can silently replace characters
+        # passed to Git on stdin. Compare the bytes with an independent file.
+        $text = 'Ä ü 中文 ✓'
+        [IO.File]::WriteAllText((Join-Path $repo '未追跡.txt'), $text, [Text.UTF8Encoding]::new($false))
+        $expected = git -C $repo hash-object --no-filters '未追跡.txt'
+        $actual = Get-ReviewLoopGitValue $repo @('hash-object','--stdin') -InputText $text
+        if (!$expected -or $actual -cne $expected) { throw 'Git stdin lost UTF-8 data.' }
         if (@(Get-ReviewLoopDistinctPaths @('Foo','foo','foo')).Count -ne 2) { throw 'Collapsed case-distinct files.' }
         $policy = @{ Mode = 'RestoreMatching'; PathRegex = @('^generated/file$') }
         if (!(Test-ReviewLoopHostGateMutationAllowed $policy 'generated/file')) { throw 'Matching path was rejected.' }
