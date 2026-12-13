@@ -110,11 +110,11 @@ internal sealed partial class Engine
                 throw new InvalidDataException("Review base changed before commit.");
             advance();
         }
-        var previous=Head;
+        var previous=pending.Text("PreHead");
         string head;
         try
         {
-            if(repo.Head==Head && (op.Reassessment || !JsonNode.DeepEquals(pending["Gates"],Node(config.HostGates))))
+            if(repo.Head==previous && (op.Reassessment || !JsonNode.DeepEquals(pending["Gates"],Node(config.HostGates))))
                 throw new ReassessmentNeeded();
             head=repo.Commit(pending,Save,config.AutoCommit,Seal,stop.Token);
         }
@@ -131,7 +131,7 @@ internal sealed partial class Engine
             throw new InvalidDataException("Unexpected repository state after commit.");
         state["Expected"]=after;
         state["CurrentHead"]=head;
-        if(!JsonNode.DeepEquals(pending["Gates"],Node(config.HostGates)))Gates();
+        if(pending.Flag("NeedsCurrentGates") || !JsonNode.DeepEquals(pending["Gates"],Node(config.HostGates)))Gates();
         if(head!=previous)
         {
             RegisterVerifiedCommit(state,head);

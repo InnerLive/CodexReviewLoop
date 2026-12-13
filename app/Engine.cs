@@ -95,10 +95,16 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
         if(latest!=null && !Has("NewRun"))
         {
             state=Runs.Read(latest).AsObject();
-            if(state.Text("Status")!="completed") path=latest;
+            if(state.Text("Status")!="completed" || state.Text("CurrentHead")==repo.Head) path=latest;
         }
         if(interrupted!=null && (path=="" || !Runs.Same(interrupted,path)))
-            throw new InvalidDataException("Resume the interrupted analysis with its original profile.");
+        {
+            if(path=="" || state.Text("Status")!="completed" || branch!=repo.Branch ||
+                !Runs.Same(Path.GetDirectoryName(Path.GetDirectoryName(interrupted)!)!,parent) ||
+                DateTimeOffset.Parse(state.Text("CreatedAt"))<=DateTimeOffset.Parse(Runs.Read(interrupted).Text("CreatedAt")))
+                throw new InvalidDataException("Resume the interrupted analysis with its original profile.");
+            interrupted=null;
+        }
         session.CheckResume(path,repo.Root,branch);
         var fresh=path.Length==0;
         var setting=Arg("ReviewBase")??(fresh?config.ReviewBase:state.Text("ReviewBaseSetting"));
@@ -109,12 +115,15 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
         if(speed is not ("standard" or "fast")) throw new ArgumentException("Expected standard or fast speed.");
         var task=Arg("TaskContext")??(fresh?"":state.Text("TaskContext"));
         string Fingerprint(string context)=>config.Fingerprint(setting,Arg("ReviewerInstructions"),context);
+        var fingerprint=Fingerprint(task);
+        string Bind(string value)=>Hash(value+"\n"+state.Text("RunId"));
         if(!fresh)
         {
             if(state.Text("Format")!="reviewloop-dotnet-1" || !Runs.Same(state.Text("RepoPath"),repo.Root)
                 || !Runs.Same(Path.GetDirectoryName(path)!,Root) || state.Text("RunId")!=Path.GetFileName(Root)
                 || branch!=state.Text("Branch") || reviewBase!=state.Text("ReviewBase") || commit!=state.Text("ReviewBaseCommit")
-                || state.Text("ExecutionFingerprint")!=Fingerprint(state.Text("TaskContext")))
+                || setting!=state.Text("ReviewBaseSetting") || state.Text("ExecutionFingerprint").Length!=64
+                || state.Text("ExecutionBinding")!=Bind(state.Text("ExecutionFingerprint")))
                 throw new InvalidDataException("Incompatible checkpoint. Check the program, profile, repository, branch and review base.");
             settings=state["ModelSettings"]!.Deserialize<ModelSettings>()!;
             config.RequireCompatibleTier(Arg("ModelTier"),settings);
@@ -146,6 +155,12 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
                 if(pause["Backup"] is JsonObject backup) repo.ValidateBackup(backup);
             }
             if(state["RetainedCandidate"] is JsonObject retained) repo.ValidateBackup(retained.Object("Backup"));
+            if(state.Text("Status")=="completed" && fingerprint==state.Text("ExecutionFingerprint") &&
+                (CleanGate || LessonsFinal) && GoalAccepted)
+            {
+                Check();
+                return Result("completed",0,"The completed checkpoint still matches the repository.");
+            }
         }
         else
         {
@@ -176,11 +191,18 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
             Directory.CreateDirectory(root);
         }
         op=new Operator(state);
-        if(!fresh && task!=state.Text("TaskContext")) ChangeTask();
+        if(!fresh && fingerprint!=state.Text("ExecutionFingerprint"))
+            RequalifyExecution(task!=state.Text("TaskContext"));
+        else if(Stage=="completed")
+        {
+            Stage="clean_review";
+            op.Data["Boundary"]=null;
+        }
         if(!fresh && speed!=state.Text("Speed"))Report($"Checkpoint speed changed: {state["Speed"]} -> {speed}.");
         state["Speed"]=speed;
         state["TaskContext"]=task;
-        state["ExecutionFingerprint"]=Fingerprint(task);
+        state["ExecutionFingerprint"]=fingerprint;
+        state["ExecutionBinding"]=Bind(fingerprint);
         state["ReviewCyclesThisInvocation"]=0;
         state["Status"]="running";
         state["BlockedReason"]=null;

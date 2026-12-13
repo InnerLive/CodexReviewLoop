@@ -20,6 +20,30 @@ public sealed class TransportTerminal : IDisposable
     }
 
     [Fact]
+    public async Task JsonModeKeepsOperatorDeliveryInTranscriptAfterRequestLeavesStatus()
+    {
+        using var fixture = new Fixture();
+        fixture.Queue(new { result = "No findings.", signalPath = fixture.Test, waitForPath = fixture.Signal });
+        var running = fixture.Cli(0, [..fixture.Options, "--json"]);
+        try
+        {
+            await Fixture.Wait(fixture.Test, running);
+            var list = System.Text.Json.Nodes.JsonNode.Parse(await fixture.Cli(0, "list"))!.AsArray();
+            var id = Assert.Single(list)!["id"]!.ToString();
+            await fixture.Cli(0, "message", id, "Architect", "CONFIRM_EXPORT");
+        }
+        finally
+        {
+            File.WriteAllText(fixture.Signal, "continue");
+            await running;
+        }
+        var result = System.Text.Json.Nodes.JsonNode.Parse(await running)!;
+        Assert.Equal("completed", result["Status"]!.ToString());
+        var lines = File.ReadAllLines(Path.Join(result["RunRoot"]!.ToString(), "terminal.log"));
+        Assert.Contains(lines, line => line.Contains("CONFIRM_EXPORT") && line.Contains("delivered"));
+    }
+
+    [Fact]
     public void ConsecutiveHeartbeatsOverwriteOneLineAndArePreservedInTranscript()
     {
         using var renderer = new ConsoleRenderer(root.FullName, true, "never", output);

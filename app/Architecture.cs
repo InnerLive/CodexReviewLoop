@@ -67,22 +67,45 @@ internal sealed partial class Engine
         return next;
     }
 
-    void ChangeTask()
+    void RequalifyExecution(bool changedTask)
     {
-        if(!ReviewCycle.IsBoundary(Stage) || state["ActiveRoleCall"]!=null || state["RetainedCandidate"]!=null ||
-           state["PendingCommit"]!=null || state["ActiveHostGateRecovery"]!=null)
-            throw new InvalidOperationException("Finish pending work before changing task context.");
-        Check();
+        if(state["PreparedRoleResult"]!=null)
+            throw new InvalidOperationException("Apply the prepared result with the original settings before changing execution context.");
+        if(changedTask && (state["ActiveRoleCall"]!=null || state["ActiveHostGateRecovery"]!=null))
+            throw new InvalidOperationException("Recover the interrupted command before changing the assignment.");
+        if(state["ActiveRoleCall"]==null && state["PendingCommit"]==null && state["ActiveHostGateRecovery"]==null)Check();
+        Report("Execution settings changed. Requalifying review and architecture evidence.");
+        state["NeedsReview"]=true;
+        state["CleanPasses"]=0;
+        state["CleanHead"]="";
+        Work["OverallAssessment"]=null;
+        if(Stage=="committing")
+        {
+            var pending=state.Object("PendingCommit");
+            if(repo.Head!=pending.Text("PreHead"))
+            {
+                if(changedTask)throw new InvalidOperationException("Finish recording the existing commit before changing the assignment.");
+                pending["NeedsCurrentGates"]=true;
+                return;
+            }
+            repo.Unstage(pending);
+            state["PendingCommit"]=null;
+            Stage="testing";
+        }
+        else if(Stage is "verified" or "tested")Stage="testing";
+        else if(Stage is "completed" or "completing" or "completion_assessment" or "completion_gates" or "clean_review")
+            Stage="initialized";
+        else if(Stage=="classifying")Stage="reviewing";
+        op.Data["Boundary"]=null;
+        if(!changedTask)return;
         foreach(var order in Work.Rows("Orders"))
         {
             order["status"]="open";
             order["outcomeEvidence"]="";
         }
         Work["Goal"]=null;
-        Work["OverallAssessment"]=null;
-        state["CleanPasses"]=0;
         state["Sessions"]=new JsonObject();
-        Stage="initialized";
+        if(Stage=="strategy_ready")Stage="planning";
     }
 
     bool GoalAccepted => Work["OverallAssessment"] is JsonObject a && a.Number("Revision")==Work.Number("Revision")

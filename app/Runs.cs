@@ -144,7 +144,7 @@ public sealed class RunSession : IDisposable
     internal string? ExpectedId { get; init; }
     internal string? Release { get; init; }
     internal bool Monitor { get; init; }
-    internal Action<string> Report { get; set; } = Console.WriteLine;
+    internal Action<string>? Report { get; set; }
     string? registered;
     readonly HashSet<string> reported = [];
     readonly CancellationTokenSource stop = new();
@@ -194,7 +194,7 @@ public sealed class RunSession : IDisposable
         registered = path;
         if (Monitor)
         {
-            Report($"Run: {Runs.Id(path)}");
+            Report?.Invoke($"Run: {Runs.Id(path)}");
             watch ??= Task.Run(() => MonitorRequests(path, stop.Token));
         }
     }
@@ -215,7 +215,7 @@ public sealed class RunSession : IDisposable
                     foreach (var request in status["Requests"]!.AsArray())
                     {
                         if (request!["Source"]?.ToString() == "mailbox" && seen.Add(request["Id"]!.ToString()))
-                            Report($"Operator: {request["Id"]} {request["Sender"]} {request["Kind"]} {request["Status"]} {Operator.Summary(request["Message"]?.ToString() ?? "")}");
+                            Report?.Invoke($"Operator: {request["Id"]} {request["Sender"]} {request["Kind"]} {request["Status"]} {Operator.Summary(request["Message"]?.ToString() ?? "")}");
                     }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException) { }
@@ -234,7 +234,9 @@ public sealed class RunSession : IDisposable
 
     public void Observe(string path)
     {
-        if (registered != path || !Monitor) return;
+        // JSON suppresses host output, but status --since still needs the
+        // durable delivery outcome after the request leaves the pending list.
+        if (registered != path || Report == null) return;
         var requests = Runs.Read(path)["Operator"]?["Requests"]?.AsArray();
         if (requests is null) return;
         foreach (var r in requests)

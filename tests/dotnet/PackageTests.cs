@@ -22,7 +22,7 @@ public class PackageTests
         var skills=f.FileAt("test skills");
         for(int i=0;i<2;i++)await f.Cli(0,"install","--skills-path",skills);
         var installed=Runs.Read(Path.Join(skills,"review-loop","installation.json"));
-        Assert.True(Runs.Same(Exe,installed.Text("executablePath")));
+        Assert.Equal(Runs.Canonical(Exe),Runs.Canonical(installed.Text("executablePath")));
         Assert.True(File.Exists(Path.Join(skills,"prompting","SKILL.md")));
         await f.Cli(0,"install-agreements");
         Assert.True(File.Exists(f.FileAt("codex/AGENTS.md")));

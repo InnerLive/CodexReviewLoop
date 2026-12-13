@@ -27,7 +27,7 @@ public class SupervisionTests
             await Wait(other.Gate,second);
             var active=JsonNode.Parse(await f.Cli(0,"list"))!.AsArray();
             Assert.Equal(2,active.Count);
-            var selected=active.Single(r=>Runs.Same(f.Repo,r.Text("repo")))!;
+            var selected=active.Single(r=>Profiles.MatchesRepository(f.Repo,r.Text("repo")))!;
             Assert.True(selected.Flag("processAlive"));
             id=selected.Text("id");
             await f.Cli(0,"message",id,"Reviewer","REVIEWER_OBSERVATION");
@@ -48,8 +48,11 @@ public class SupervisionTests
         {
             File.WriteAllText(other.Signal,"ok");
             File.WriteAllText(f.Signal,"ok");
-            await Task.WhenAll(first,second);
+            // Preserve a failure in the test body while waiting for both workers to exit.
+            try { await Task.WhenAll(first,second); }
+            catch { /* Both results are asserted below on the success path. */ }
         }
+        await first;
         var done=JsonNode.Parse(await second)!;
         Assert.Equal("completed",done.Text("Status"));
         Assert.Empty(Runs.Read(done.Text("StatePath"))["Operator"]!.Array("Requests"));

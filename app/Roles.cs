@@ -90,8 +90,16 @@ internal sealed partial class Engine
         }
         if(state["ActiveRoleCall"] is JsonObject active)
         {
-            VerifyRole(active);
-            if(active["Backup"]!=null) File.Delete(RecoveryPointer);
+            if(active["Backup"] is JsonObject backup && !File.Exists(RecoveryPointer))
+            {
+                repo.ValidateBackup(backup);
+                repo.AssertUnchanged(active.Object("Before"));
+            }
+            else
+            {
+                VerifyRole(active);
+                if(active["Backup"]!=null)File.Delete(RecoveryPointer);
+            }
             var role=active.Text("Role");
             if(role!="Reviewer" && active.Text("ThreadId")!="")Sessions[role]=active.Text("ThreadId");
             if(role=="Fixer")
@@ -112,6 +120,36 @@ internal sealed partial class Engine
         ValidateExecution();
         Check();
         bool native=role=="Reviewer";
+        JsonObject? preview=null;
+        void Validate(JsonObject value)
+        {
+            if(role=="Architect")preview=Preview(Work,value,phase,state.Strings("ActiveWorkIds"),
+                state.Array("ActiveFindingIds").Count==0 && Stage=="planning" && !state.Flag("RequiredFix"));
+        }
+        JsonObject Apply(JsonObject result)
+        {
+            if(preview!=null)state["ArchitectWork"]=preview;
+            if(role=="Critic")Sessions.Remove("Critic");
+            if(state["Interrupted"].Text("Phase")==phase)state["Interrupted"]=null;
+            state.Remove("PreparedRoleResult");
+            state.Array("RoleCalls").Add(result);
+            op.Deliver(role,result.Text("CallId"),result.Strings("OperatorMessageIds"));
+            if(result["StructuredResult"].Text("summary") is {Length:>0} summary)Report($"{role}: {summary}");
+            return result;
+        }
+        if(state["PreparedRoleResult"] is JsonObject saved)
+        {
+            if(saved.Text("Phase")!=phase || saved.Text("Role")!=role || !saved.Flag("Success")
+                || saved.Number("ReviewCycle")!=Cycle || saved.Text("RepositoryHead")!=Head)
+                throw new InvalidDataException("Prepared role result does not match the pending transition.");
+            if(!native)
+            {
+                var value=saved.Object("StructuredResult");
+                CodexClient.Validate(value,Path.Combine(AppContext.BaseDirectory,"schemas",schema+".schema.json"));
+                Validate(value);
+            }
+            return Apply(saved);
+        }
         var interrupted=state["Interrupted"];
         var continuing=interrupted.Text("Phase")==phase;
         var id=continuing?interrupted.Text("CallId"):Guid.NewGuid().ToString("N");
@@ -134,12 +172,6 @@ internal sealed partial class Engine
         Check();
         if(active["Backup"]!=null)Write(RecoveryPointer,Node(new {Path=path,CallId=id}));
         File.WriteAllText(Path.Combine(Root,CodexClient.ArtifactStem(id,role)+".instructions.txt"),Plain(native?instructions:prompt));
-        JsonObject? preview=null;
-        void Validate(JsonObject value)
-        {
-            if(role=="Architect")preview=Preview(Work,value,phase,state.Strings("ActiveWorkIds"),
-                state.Array("ActiveFindingIds").Count==0 && Stage=="planning" && !state.Flag("RequiredFix"));
-        }
         var request=new CodexRequest(role,repo.Root,model.Model,model.Thinking,prompt,Root,state.Text("Speed"),
             native?"Review":thread.Length==0?"Exec":"Resume",thread,native?state.Text("ReviewBase"):"",
             schema==""?"":Path.Combine(AppContext.BaseDirectory,"schemas",schema+".schema.json"),executable,
@@ -164,12 +196,11 @@ internal sealed partial class Engine
         record["OperatorMessageIds"]=Node(ids);
         record["ReviewCycle"]=Cycle;
         record["OperatorRevision"]=op.Data.Object("Revisions").Number(role);
-        state.Array("RoleCalls").Add(record);
         if(!native && call.ThreadId!="" && role!="Critic")Sessions[role]=call.ThreadId;
         if(!call.Success)
         {
+            state.Array("RoleCalls").Add(record);
             if(role!="Critic")state["ActiveRoleCall"]=null;
-            Save();
             if(role=="Fixer" && (CodexClient.Retryable(call.FailureKind) || call.FailureKind is "unsafe_partial_mutation" or "invalid_structured_output"))
             {
                 state["PartialFixRecovery"]=repo.Backup(BackupPath);
@@ -183,22 +214,21 @@ internal sealed partial class Engine
                 Save();
                 return record;
             }
+            Save();
             throw new InvalidOperationException($"{role} failed ({call.FailureKind}): {call.FailureReason}");
         }
         if(native && NativeReview.Classify(call.FinalMessage).Classification=="invalid")
         {
             record["Success"]=false;
             record["FailureKind"]="invalid_output";
+            state.Array("RoleCalls").Add(record);
             state["ActiveRoleCall"]=null;
             Save();
             throw new InvalidDataException("The native Reviewer returned a technical failure result.");
         }
-        if(preview!=null)state["ArchitectWork"]=preview;
-        if(role=="Critic")Sessions.Remove("Critic");
-        if(continuing)state["Interrupted"]=null;
         state["ActiveRoleCall"]=null;
-        op.Deliver(role,id,ids);
-        if(call.StructuredResult?.Text("summary") is {Length:>0} summary)Report($"{role}: {summary}");
-        return record;
+        state["PreparedRoleResult"]=record;
+        Save();
+        return Apply(record);
     }
 }

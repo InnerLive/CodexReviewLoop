@@ -19,6 +19,7 @@ internal sealed partial class Engine
             stop.Token.ThrowIfCancellationRequested();
             config.Reload(Report);
             ValidateExecution();
+            if(state["PreparedRoleResult"]==null)
             using(op.Lock())
             {
                 op.Import();
@@ -60,15 +61,15 @@ internal sealed partial class Engine
                 if(Stage=="strategy_ready" && op.Reassessment)Stage="planning";
                 Save();
             }
+            if(Work["Goal"]==null)
+            {
+                Call("Architect","orientation","architecture-orientation-v1",Prompt("architect-orientation",("CONTEXT",Context)));
+                Save();
+                continue;
+            }
             switch(Stage)
             {
                 case "initialized":
-                    if(Work["Goal"]==null)
-                    {
-                        Call("Architect","orientation","architecture-orientation-v1",Prompt("architect-orientation",("CONTEXT",Context)));
-                        break;
-                    }
-                    goto case "clean_review";
                 case "clean_review": case "fix_committed": case "review_round_requested": case "lessons_learned_completed":
                     Check();
                     if(!Next())return Result("limit_reached",4,"Review budget exhausted. Resume for a fresh budget.");
@@ -117,7 +118,7 @@ internal sealed partial class Engine
 
     bool Next()
     {
-        if(state["Interrupted"].Text("Role")=="Critic")
+        if(state["Interrupted"].Text("Role")=="Critic" || state["PreparedRoleResult"].Text("Role")=="Critic")
         {
             Critique();
             return true;
@@ -273,6 +274,12 @@ internal sealed partial class Engine
         var delta=feedback!="None." && Revision==0 && Sessions.Text("Fixer")!="";
         var call=Call("Fixer","fix","fixer-result-v3",Prompt("fixer",("CONTEXT",delta?new {}:FixContext),("FEEDBACK",feedback)));
         if(!call.Flag("Success"))return;
+        foreach(var finding in Findings)
+        {
+            finding["FixAttempts"]=state.Number("ActiveFixAttempt");
+            finding["FixerThreadId"]=call.Text("ThreadId");
+            finding["FixPaths"]=state["Expected"]!["Paths"]!.DeepClone();
+        }
         state["PartialFixRecovery"]=null;
         state["LastFixerResult"]=call["StructuredResult"]!.DeepClone();
         Stage="testing";
@@ -285,7 +292,7 @@ internal sealed partial class Engine
         var record=Call("Architect",completion?"completion":"assessment","architecture-assessment-v2",prompt);
         var result=record.Object("StructuredResult").DeepClone().AsObject();
         result["WorkRevision"]=Work.Number("Revision");
-        result["OperatorRevision"]=Revision;
+        result["OperatorRevision"]=record.Number("OperatorRevision");
         state["Assessment"]=result;
         if(completion)
         {

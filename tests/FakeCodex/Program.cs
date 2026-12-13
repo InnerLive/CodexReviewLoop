@@ -9,16 +9,19 @@ Console.InputEncoding = new UTF8Encoding(false);
 string? Env(string name) => Environment.GetEnvironmentVariable("CODEX_REVIEW_LOOP_FAKE_" + name);
 string Option(string flag) => Array.IndexOf(args, flag) is int i && i >= 0 ? args[i+1] : "";
 void Emit(object data) { Console.WriteLine(JsonSerializer.Serialize(data)); Console.Out.Flush(); }
+static bool WaitForMarker(string path)
+{
+    var clock = Stopwatch.StartNew();
+    while (!File.Exists(path) && clock.Elapsed.TotalSeconds < 90) Thread.Sleep(50);
+    return File.Exists(path);
+}
 if (args is ["sleep"]) { Thread.Sleep(120000); return 0; }
+if (args is ["fail", ..]) return 7;
 if (args is ["gate", var marker, ..])
 {
     File.AppendAllText(marker, "checked\n");
-    if (args.Length > 2)
-    {
-        var clock = Stopwatch.StartNew();
-        while (!File.Exists(args[2]) && clock.Elapsed.TotalSeconds < 90) Thread.Sleep(50);
-        if (!File.Exists(args[2])) return 9;
-    }
+    if(args is [_,_,"--fail"])return 7;
+    if (args.Length > 2 && !WaitForMarker(args[2])) return 9;
     return 0;
 }
 if (args[0] == "app-server")
@@ -113,6 +116,8 @@ if (plan["childPidPath"]?.ToString() is {} childFile)
     using var sleeper = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "sleep") { UseShellExecute=false, CreateNoWindow=true });
     File.WriteAllText(childFile, sleeper!.Id.ToString());
 }
+if (plan["signalPath"]?.ToString() is {} signal) File.WriteAllText(signal, "ready\n");
+if (plan["waitForPath"]?.ToString() is {} wait && !WaitForMarker(wait)) return 9;
 Thread.Sleep((int?)plan["hangMs"] ?? 0);
 if (callKind == "review") Console.Out.Write(result);
 else if (plan["failure"] is {} failure) Emit(new {type="turn.failed",error=new {message=failure.ToString()}});
