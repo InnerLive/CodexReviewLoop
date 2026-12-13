@@ -170,7 +170,7 @@ internal sealed partial class Engine
             repo.AssertUnchanged(backup.Object("Snapshot"));
         }
         var covered = CompletedReviews;
-        var context = Context;
+        var context = RepositoryContext();
         context["UnfinishedFixerWork"] = unfinished;
         context["CriticStartAfterReviews"] = config.CriticStartAfterReviews;
         context["Stage"] = Stage;

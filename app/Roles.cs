@@ -9,8 +9,24 @@ internal sealed partial class Engine
     string Guidance=>Arg("ReviewerInstructions")??config.ReviewerInstructions;
     JsonObject Sessions=>state.Object("Sessions");
     string RecoveryPointer=>Path.Combine(Runs.Home,"analysis-"+Runs.Id(repo.Root)+".json");
-    JsonObject Context=>state.Pick("RepoPath","Branch","ReviewBase","ReviewBaseCommit","StartHead","CurrentHead","ReviewCycle","TaskContext");
     JsonObject? LatestCritique=>state.Rows("Critiques").LastOrDefault();
+
+    // Keep the branch inventory and the current (possibly untracked) candidate
+    // together. The Architect inspects the actual worktree, never an inline diff.
+    JsonObject RepositoryContext(bool includeCommits = false)
+    {
+        var reviewBaseCommit = state.Text("ReviewBaseCommit");
+        var branchPaths = repo.Git("diff", "--name-only", "-z", $"{reviewBaseCommit}...{Head}", "--")
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return Node(new
+        {
+            repositoryRoot = repo.Root, branch = state.Text("Branch"), reviewBase = state.Text("ReviewBase"),
+            reviewBaseCommit, head = Head,
+            changedPaths = branchPaths.Union(state.Object("Expected").Strings("Paths"), StringComparer.Ordinal).Order(StringComparer.Ordinal),
+            commitMessages = includeCommits ? Plain(repo.Git("log", "--format=%H %B", $"{reviewBaseCommit}..{Head}", "--")) : "",
+            runStatePath = path
+        }).AsObject();
+    }
 
     internal static string Prompt(string name,params (string Key,object? Value)[] values)
     {
@@ -23,26 +39,29 @@ internal sealed partial class Engine
         }).Trim();
     }
 
-    string Instructions(string role,JsonObject[] requests)
+    internal static string Instructions(string role,JsonObject state,string guidance,HostGate[] hostGates,JsonObject[] requests)
     {
         var hint=Prompt("shell-command-hint");
         var parts=new List<string>();
-        if(role=="Reviewer")parts.Add((Guidance+"\n"+hint).Trim());
+        if(role=="Reviewer")parts.Add((guidance+"\n"+hint).Trim());
         else
         {
             parts.Add(Prompt("developer-common",("SHELL_COMMAND_HINT",hint)));
             if(role is not ("ReviewClassifier" or "Critic"))
-                parts.Add(Prompt("developer-host-gates",("HOST_GATES",string.Join("\n",config.HostGates
+                parts.Add(Prompt("developer-host-gates",("HOST_GATES",string.Join("\n",hostGates
                     .Select(g=>$"- {g.Name}: {g.FilePath} {string.Join(" ",g.Arguments)}".TrimEnd()).DefaultIfEmpty("- None configured.")))));
             parts.Add(Prompt("developer-"+(role switch {"ReviewClassifier"=>"review-classifier","LessonsLearned"=>"lessons-learned",_=>role.ToLowerInvariant()})));
         }
         if(role!="ReviewClassifier")
         {
-            var work=Open.Where(o=>role!="Fixer"||state.Strings("ActiveWorkIds").Contains(o.Text("id")))
+            var architecture=state.Object("ArchitectWork");
+            var selected=state.Strings("ActiveWorkIds").ToHashSet(StringComparer.Ordinal);
+            var work=architecture.Rows("Orders").Where(o=>o.Text("status")=="open" && (role!="Fixer"||selected.Contains(o.Text("id"))))
                 .Select(o=>o.Pick("id","objective","doneWhen"));
-            parts.Add(Prompt("architecture-context",("WORK",new {taskContext=state.Text("TaskContext"),goal=Work["Goal"],openWork=work})));
+            parts.Add(Prompt("architecture-context",("WORK",new {taskContext=state.Text("TaskContext"),
+                goal=architecture["Goal"]?.Pick("statement","sources","uncertainties"),openWork=work})));
         }
-        if(role is "Architect" or "Reviewer" or "Fixer" && LatestCritique is {} critic)
+        if(role is "Architect" or "Reviewer" or "Fixer" && state.Rows("Critiques").LastOrDefault() is {} critic)
             parts.Add(Prompt("critic-feedback",("CRITIC_ID",critic.Text("CallId")),("COVERED_REVIEWS",critic["CoveredReviewCount"]),
                 ("FEEDBACK",critic["StructuredResult"].Text(role.ToLowerInvariant()+"Feedback"))));
         if(requests.Length>0 && role!="Critic")
@@ -142,7 +161,13 @@ internal sealed partial class Engine
             if(saved.Text("Phase")!=phase || saved.Text("Role")!=role || !saved.Flag("Success")
                 || saved.Number("ReviewCycle")!=Cycle || saved.Text("RepositoryHead")!=Head)
                 throw new InvalidDataException("Prepared role result does not match the pending transition.");
-            if(!native)
+            if(native)
+            {
+                if(saved["FinalMessage"] is not JsonValue message || !message.TryGetValue<string>(out var text)
+                    || NativeReview.Classify(text).Classification=="invalid")
+                    throw new InvalidDataException("Prepared native review result is invalid.");
+            }
+            else
             {
                 var value=saved.Object("StructuredResult");
                 CodexClient.Validate(value,Path.Combine(AppContext.BaseDirectory,"schemas",schema+".schema.json"));
@@ -157,7 +182,7 @@ internal sealed partial class Engine
         var due=op.Due(role,phase).ToArray();
         if(role=="Critic" && continuing)due=due.Where(r=>interrupted!.Strings("OperatorMessageIds").Contains(r.Text("Id"))).ToArray();
         var ids=due.Select(r=>r.Text("Id")).ToArray();
-        var instructions=Instructions(role,due);
+        var instructions=Instructions(role,state,Guidance,config.HostGates,due);
         if(!native)
         {
             prompt=instructions+"\n\n"+prompt;
