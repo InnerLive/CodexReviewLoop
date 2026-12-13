@@ -5,20 +5,23 @@ const { pathToFileURL } = require('node:url');
 const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 
-async function test(executable, home) {
+async function test(executable, home, mode, id) {
     const server = spawn(executable, ['ui','--no-browser'], {
         windowsHide: true, env: {...process.env, REVIEWLOOP_HOME: home},
         stdio: ['ignore','pipe','inherit']
     });
     let browser;
-    const timeout = setTimeout(()=>server.kill(), 55000);
+    const timeout = setTimeout(()=>server.kill(), mode==='release'?83000:55000);
     try {
         let launcher;
-        for await(const line of createInterface({input:server.stdout})) {
+        const lines=createInterface({input:server.stdout});
+        for await(const line of lines) {
             if(line.includes('browser: ')) { launcher=line.split('browser: ')[1]; break; }
         }
+        server.stdout.resume();
         assert(launcher, 'No private launcher was created.');
-        browser = await chromium.launch({channel: process.env.REVIEWLOOP_BROWSER || 'msedge'});
+        const channel=process.env.REVIEWLOOP_BROWSER || (process.platform==='win32'?'msedge':undefined);
+        browser = await chromium.launch({channel});
         const page = await browser.newPage({viewport:{width:1250,height:800}});
         const errors = [];
         page.on('pageerror', e=>errors.push(e.message));
@@ -28,6 +31,23 @@ async function test(executable, home) {
         const api = new URL('/api/runs', page.url());
         assert.equal((await page.request.get(api.href)).status(), 403);
         const key = await page.evaluate(()=>sessionStorage.getItem('key'));
+        if(mode==='release'){
+            assert.equal(await page.locator('#runs button').count(),1);
+            await page.getByText('Inspect the accepted patch',{exact:false}).first().waitFor();
+            const action=new URL('/api/run/'+id+'/actions',page.url());
+            const data={action:'resume',message:'',target:null};
+            const headers={'X-ReviewLoop':key,Origin:action.origin};
+            assert.equal((await page.request.post(action.href,{data,headers})).status(),409);
+            page.once('dialog',d=>d.dismiss());
+            await page.locator('#resume').click();
+            assert.equal(await page.locator('#notice').innerText(),'');
+            page.once('dialog',d=>d.accept());
+            await page.locator('#resume').click();
+            await page.locator('#notice').filter({hasText:'Resume requested'}).waitFor();
+            await page.locator('#empty').waitFor({timeout:65000});
+            assert.deepEqual(errors,[]);
+            return;
+        }
         const headers = {'X-ReviewLoop':key, Origin:'https://example.invalid'};
         assert.equal((await page.request.get(api.href,{headers})).status(), 403);
         const other = await browser.newPage();

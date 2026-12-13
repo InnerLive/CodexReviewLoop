@@ -99,7 +99,8 @@ function Test-ParallelSupervision {
     } | ConvertFrom-Json
     $checkpoint = Get-Content -Raw -LiteralPath $result.StatePath | ConvertFrom-Json
     if ($result.Status -ne 'completed' -or $checkpoint.Operator.Requests.Count -ne 0 -or
-        $checkpoint.RepoPath -ne $control -or !(Test-Path -LiteralPath $signal)) {
+        $checkpoint.RepoPath -ne [IO.Path]::GetFullPath((Invoke-FixtureCommand @('-C',$control,'rev-parse','--show-toplevel') -Program $git)) -or
+        !(Test-Path -LiteralPath $signal)) {
         throw 'Control run received an intervention or did not complete its own gate.'
     }
 }
@@ -222,10 +223,17 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
         throw 'An ordinary resume or wrong pause identifier advanced the protected run.'
     }
 
-    $releaseOutput = Invoke-FixtureCommand @('release',$id,$pauseId)
     if ($Browser) {
-        if ($releaseOutput -notmatch 'Explicit release of user pause') { throw 'No pause release recorded.' }
-    } else { $released = $releaseOutput | ConvertFrom-Json }
+        # Reopen an independent server and browser. The resumed worker must use
+        # the original fixture's plan and executable, even after the UI exits.
+        $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+        $browserTest = Join-Path $PSScriptRoot 'dashboard.cjs'
+        $browserArgs = @($browserTest,$Executable,(Join-Path $fixture 'home'),'release',$id)
+        Invoke-FixtureCommand $browserArgs -Program $node | Out-Null
+        if (!(Select-String -Quiet -SimpleMatch "Explicit release of user pause $pauseId" -LiteralPath (Join-Path $paused.root 'terminal.log'))) {
+            throw 'No matching release recorded.'
+        }
+    } else { $released = Invoke-FixtureCommand @('release',$id,$pauseId) | ConvertFrom-Json }
     Invoke-FixtureCommand @('release',$id,$pauseId) -Expected 1,2 | Out-Null
     $done = Invoke-FixtureCommand @('status',$id) | ConvertFrom-Json
     if ((!$Browser -and ($released.Status -ne 'completed' -or $released.RunRoot -ne $halt.RunRoot)) -or
