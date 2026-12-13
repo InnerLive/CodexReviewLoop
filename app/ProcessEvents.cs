@@ -88,7 +88,7 @@ internal sealed class ProcessEvents(CodexRequest request)
         var lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         int start = (limit + 1) / 2;
         if (lines.Length > limit)
-            lines = [..lines[..start], $"... {lines.Length - limit} line(s) omitted ...", ..lines[(lines.Length - limit + start)..]];
+            lines = [.. lines[..start], $"... {lines.Length - limit} line(s) omitted ...", .. lines[(lines.Length - limit + start)..]];
         return lines.Select(line => line.Length > 220 ? line[..220] + "…" : line);
     }
 

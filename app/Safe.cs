@@ -18,7 +18,7 @@ internal static class Safe
             foreach (var pair in obj.ToArray())
             {
                 if (Private.IsMatch(pair.Key)) obj.Remove(pair.Key);
-                else if (pair.Value is {} item) Clean(item);
+                else if (pair.Value is { } item) Clean(item);
             }
         }
         else if (node is JsonArray array)

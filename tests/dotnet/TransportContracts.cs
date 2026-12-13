@@ -79,7 +79,7 @@ public sealed class TransportContracts
         start.ArgumentList.Add(" " + new string('\\', 17000));
         Assert.Throws<InvalidOperationException>(() => ProcessRunner.CheckCommandLine(start));
         start.ArgumentList.Clear();
-        foreach (var arg in new[] {"", "simple", "a b", "你好😀", "quoted\"value", "trail slash\\", "slash\\\\\"quote"})
+        foreach (var arg in new[] { "", "simple", "a b", "你好😀", "quoted\"value", "trail slash\\", "slash\\\\\"quote" })
             start.ArgumentList.Add(arg);
         // Use the runtime's quoting as an independent oracle for this boundary.
         var build = typeof(ProcessStartInfo).GetMethod("BuildArguments",
@@ -103,7 +103,7 @@ public sealed class TransportContracts
     {
         Assert.Equal(kind, CodexClient.FailureKind(exit, message));
         Assert.Equal(retry, CodexClient.Retryable(kind));
-        Assert.Equal([2,4,8,8,8], Enumerable.Range(1, 5).Select(CodexClient.RetryDelay));
+        Assert.Equal([2, 4, 8, 8, 8], Enumerable.Range(1, 5).Select(CodexClient.RetryDelay));
     }
 
     [Theory]
@@ -278,7 +278,7 @@ public sealed class TransportContracts
 
         static JsonNode Sample(JsonNode schema)
         {
-            if (schema["const"] is {} literal) return literal.DeepClone();
+            if (schema["const"] is { } literal) return literal.DeepClone();
             if (schema["enum"] is JsonArray values) return values[0]!.DeepClone();
             switch (schema["type"]!.ToString())
             {

@@ -51,7 +51,9 @@ internal sealed partial class Engine
             .ToLookup(f => f.Number("ReviewCycle"));
         var failures = calls.Where(c => !c.Flag("Success")).Select(c => new
         {
-            role = c.Text("Role"), callId = c.Text("CallId"), failureKind = c.Text("FailureKind")
+            role = c.Text("Role"),
+            callId = c.Text("CallId"),
+            failureKind = c.Text("FailureKind")
         }).ToArray();
         var cycles = new JsonArray();
         int findingReviews = 0, cleanReviews = 0, architectRejections = 0;
@@ -76,7 +78,8 @@ internal sealed partial class Engine
             var assessments = round.Where(c => c.Text("Role") == "Architect" && c.Text("Phase") == "assessment")
                 .Select(c => new
                 {
-                    callId = c.Text("CallId"), success = c.Flag("Success"),
+                    callId = c.Text("CallId"),
+                    success = c.Flag("Success"),
                     accept = c.Flag("Success") ? (bool?)c["StructuredResult"].Flag("accept") : null,
                     summary = Summary(c["StructuredResult"].Text("summary")),
                     feedback = (c["StructuredResult"]?["feedback"] as JsonArray ?? [])
@@ -85,20 +88,27 @@ internal sealed partial class Engine
             architectRejections += assessments.Count(a => a.accept == false);
             var results = findings[cycle].Select(f => new
             {
-                title = f.Text("Title"), description = Summary(f.Text("Description")),
+                title = f.Text("Title"),
+                description = Summary(f.Text("Description")),
                 locations = (f["Locations"] as JsonArray ?? []).Select(l => $"{l.Text("path")}:{l.Text("line")}"),
                 resolutionCommit = f.Text("ResolvedHead") == f.Text("Head") ? "" : f.Text("ResolvedHead")
             }).ToArray();
             cycles.Add(Node(new
             {
-                cycle, head = review.Text("RepositoryHead"), reviewerResult,
-                reviewerSummary = Summary(review.Text("FinalMessage")), findings = results,
+                cycle,
+                head = review.Text("RepositoryHead"),
+                reviewerResult,
+                reviewerSummary = Summary(review.Text("FinalMessage")),
+                findings = results,
                 architectSummaries = round.Where(c => c.Text("Role") == "Architect" && c.Text("Phase") == "advice")
                     .Select(c => Summary(c["StructuredResult"].Text("summary"))),
                 fixerAttempts = round.Where(c => c.Text("Role") == "Fixer").Select(c => new
                 {
-                    callId = c.Text("CallId"), success = c.Flag("Success"), attempt = c.Number("Attempt"),
-                    correction = c.Number("Correction"), summary = Summary(c["StructuredResult"].Text("summary"))
+                    callId = c.Text("CallId"),
+                    success = c.Flag("Success"),
+                    attempt = c.Number("Attempt"),
+                    correction = c.Number("Correction"),
+                    summary = Summary(c["StructuredResult"].Text("summary"))
                 }),
                 architectAssessments = assessments,
                 resolutionCommits = results.Select(f => f.resolutionCommit).Where(id => id.Length > 0).Distinct()
@@ -111,9 +121,13 @@ internal sealed partial class Engine
         {
             counts = new
             {
-                cycles = cycles.Count, nativeReviews = calls.Count(c => c.Text("Role") == "Reviewer"),
-                findingReviews, cleanReviews, fixerCalls = calls.Count(c => c.Text("Role") == "Fixer"),
-                architectRejections, technicalFailures = failures.Length
+                cycles = cycles.Count,
+                nativeReviews = calls.Count(c => c.Text("Role") == "Reviewer"),
+                findingReviews,
+                cleanReviews,
+                fixerCalls = calls.Count(c => c.Text("Role") == "Fixer"),
+                architectRejections,
+                technicalFailures = failures.Length
             },
             diff = new
             {
@@ -121,7 +135,8 @@ internal sealed partial class Engine
                 loopGrowth = DiffStatistics(repo, start, current),
                 final = DiffStatistics(repo, comparison, current)
             },
-            cycles, technicalFailures = failures
+            cycles,
+            technicalFailures = failures
         }).AsObject();
     }
 
@@ -142,8 +157,10 @@ internal sealed partial class Engine
         if (!LessonsEligible(state, repo, config.LessonsLearnedCommitThreshold)) return false;
         state["LessonsLearned"] = Node(new
         {
-            Status = "analyzing", Attempt = (Lessons?.Number("Attempt") ?? 0) + 1,
-            TriggerHead = Head, TriggerCommitCount = CommitCount(state),
+            Status = "analyzing",
+            Attempt = (Lessons?.Number("Attempt") ?? 0) + 1,
+            TriggerHead = Head,
+            TriggerCommitCount = CommitCount(state),
             ReviewAfterCommit = config.ReviewAfterLessonsLearnedCommit
         });
         Stage = "lessons_learned_analyzing";

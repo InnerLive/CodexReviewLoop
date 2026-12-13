@@ -28,7 +28,8 @@ public sealed class TransactionTests : RepositoryFixture
 
     JsonObject Pending(string message = "verified change") => new()
     {
-        ["Before"] = Repo.Snapshot(), ["Message"] = message
+        ["Before"] = Repo.Snapshot(),
+        ["Message"] = message
     };
 
     [Fact]

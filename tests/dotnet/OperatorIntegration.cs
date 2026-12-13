@@ -85,7 +85,9 @@ public sealed class OperatorIntegration
         f.Configure();
         var broken = new
         {
-            emitThread, threadId = "original-thread", result = "{}",
+            emitThread,
+            threadId = "original-thread",
+            result = "{}",
             mutations = new[] { new { path = "README.txt", content = "forbidden edit" } }
         };
         // A threadless mutation must not be retried on a new thread.
@@ -431,15 +433,15 @@ public sealed class OperatorIntegration
     public async Task SealedBeforeGatesDefersLateEvidenceAcrossRecovery()
     {
         using var f = new Fixture();
-        f.Configure(auto:false);
+        f.Configure(auto: false);
         f.Queue(Finding, Advice, f.Repair(), Accept);
         var path = (await f.Run(2)).Text("StatePath");
         var stopped = Runs.Read(path);
         // Recreate an interruption after the cutoff but before running gates.
         new Repository(f.Repo).Unstage(stopped.Object("PendingCommit"));
-        stopped["PendingCommit"]=null;
-        stopped["Stage"]="verified";
-        Write(path,stopped);
+        stopped["PendingCommit"] = null;
+        stopped["Stage"] = "verified";
+        Write(path, stopped);
         Assert.Equal("commit", stopped["Operator"]!["Boundary"].Text("Kind"));
         Assert.Null(stopped["PendingCommit"]);
         await f.Cli(0, "message", Runs.Id(path), "Fixer", "AFTER_PRE_GATE_CUTOFF", "--required");
@@ -514,8 +516,13 @@ public sealed class OperatorIntegration
             plan["hangMs"] = 120000;
         }
         f.Queue(Finding, Advice, plan);
-        var info = new ProcessStartInfo(Exe) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(Exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
         EnvironmentFor(info, f.Home);
         foreach (var arg in f.Options) info.ArgumentList.Add(arg);
         using var worker = Process.Start(info)!;

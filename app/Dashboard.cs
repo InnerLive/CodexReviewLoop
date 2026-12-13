@@ -13,7 +13,9 @@ internal static class Dashboard
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
-            Args = [], ContentRootPath = AppContext.BaseDirectory, EnvironmentName = "Production"
+            Args = [],
+            ContentRootPath = AppContext.BaseDirectory,
+            EnvironmentName = "Production"
         });
         builder.Logging.ClearProviders();
         builder.Configuration.Sources.Clear();
@@ -51,8 +53,11 @@ internal static class Dashboard
             catch (Exception ex) when (!res.HasStarted)
             {
                 res.StatusCode = 409;
-                await res.WriteAsJsonAsync(new { error = ex is ArgumentException or InvalidOperationException
-                    ? Safe.Text(ex.Message) : "Run data unavailable. Refresh and check the local terminal." });
+                await res.WriteAsJsonAsync(new
+                {
+                    error = ex is ArgumentException or InvalidOperationException
+                    ? Safe.Text(ex.Message) : "Run data unavailable. Refresh and check the local terminal."
+                });
             }
         });
         app.MapPost("/open", async (HttpRequest request) =>
@@ -65,7 +70,7 @@ internal static class Dashboard
                 $"default-src 'none'; frame-ancestors 'none'; script-src 'nonce-{nonce}'";
             return Results.Content($"<script nonce='{nonce}'>sessionStorage.setItem('key','{key}');location.replace('/')</script>", "text/html");
         });
-        foreach (var (file, type) in new[] { ("index.html","text/html"), ("app.js","text/javascript"), ("style.css","text/css") })
+        foreach (var (file, type) in new[] { ("index.html", "text/html"), ("app.js", "text/javascript"), ("style.css", "text/css") })
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReviewLoop.www." + file)
                 ?? throw new InvalidOperationException("Missing dashboard asset " + file);
@@ -171,10 +176,14 @@ internal static class Dashboard
             throw new InvalidDataException("Invalid review base.");
         var start = new ProcessStartInfo("git")
         {
-            WorkingDirectory = run.Repo, RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
+            WorkingDirectory = run.Repo,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8
         };
-        foreach (var arg in new[] {"--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color", hash, "--"})
+        foreach (var arg in new[] { "--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-color", hash, "--" })
             start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));

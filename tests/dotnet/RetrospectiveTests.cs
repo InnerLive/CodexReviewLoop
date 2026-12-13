@@ -30,16 +30,26 @@ public sealed class RetrospectiveTests
             new { title = "Combine", action = "consolidate", surface = "repository_skill", path = ".agents/skills/maintenance/SKILL.md" },
             new { title = "Remove", action = "delete", surface = "repository_skill", path = ".agents/skills/obsolete/SKILL.md" }
         };
-        return Node(new { result = JsonSerializer.Serialize(new
+        return Node(new
         {
-            schemaVersion = "2.0", summary = "Check instructions",
-            diagnosis = new { summary = "Broader reviews extended discovery", causes = new JsonArray(), guidanceAssessment = new JsonArray() },
-            changes = guidance.Take(changes ? 3 : 0).Select(c => new
+            result = JsonSerializer.Serialize(new
             {
-                c.title, c.action, c.surface, targets = new[] { c.path }, outcome = "Keep guidance current",
-                rationale = "Overlapping rules", futureUse = "All branches", evidence = new[] { "README.txt" }
+                schemaVersion = "2.0",
+                summary = "Check instructions",
+                diagnosis = new { summary = "Broader reviews extended discovery", causes = new JsonArray(), guidanceAssessment = new JsonArray() },
+                changes = guidance.Take(changes ? 3 : 0).Select(c => new
+                {
+                    c.title,
+                    c.action,
+                    c.surface,
+                    targets = new[] { c.path },
+                    outcome = "Keep guidance current",
+                    rationale = "Overlapping rules",
+                    futureUse = "All branches",
+                    evidence = new[] { "README.txt" }
+                })
             })
-        }) }).AsObject();
+        }).AsObject();
     }
 
     [Fact]
@@ -49,13 +59,13 @@ public sealed class RetrospectiveTests
         var value = JsonNode.Parse(Node(Critic).Text("result"))!.AsObject();
         CodexClient.Validate(value, schema);
         foreach (var key in new[] { "reviewerFeedback", "architectFeedback", "fixerFeedback" })
-        foreach (var bad in new[] { null, "", "   " })
-        {
-            var broken = value.DeepClone().AsObject();
-            if (bad == null) broken.Remove(key);
-            else broken[key] = bad;
-            Assert.Throws<InvalidDataException>(() => CodexClient.Validate(broken, schema));
-        }
+            foreach (var bad in new[] { null, "", "   " })
+            {
+                var broken = value.DeepClone().AsObject();
+                if (bad == null) broken.Remove(key);
+                else broken[key] = bad;
+                Assert.Throws<InvalidDataException>(() => CodexClient.Validate(broken, schema));
+            }
         value["schemaVersion"] = "1.0";
         Assert.Throws<InvalidDataException>(() => CodexClient.Validate(value, schema));
         var old = value.DeepClone().AsObject();
@@ -102,10 +112,19 @@ public sealed class RetrospectiveTests
         void Add(string role, int cycle, string phase, string text, bool success = true, bool accept = true) =>
             calls.Add(Node(new
             {
-                Role = role, ReviewCycle = cycle, Phase = phase, Success = success, CallId = "id" + calls.Count,
-                RepositoryHead = cycle == 3 ? head : start, FinalMessage = text, JsonlPath = "secret-jsonl",
-                ResultPath = "secret-result", Attempts = new[] { "secret-attempt" }, Usage = new { reasoning = "secret-reasoning" },
-                FailureKind = success ? "" : "cli_error", FailureReason = "secret-stderr",
+                Role = role,
+                ReviewCycle = cycle,
+                Phase = phase,
+                Success = success,
+                CallId = "id" + calls.Count,
+                RepositoryHead = cycle == 3 ? head : start,
+                FinalMessage = text,
+                JsonlPath = "secret-jsonl",
+                ResultPath = "secret-result",
+                Attempts = new[] { "secret-attempt" },
+                Usage = new { reasoning = "secret-reasoning" },
+                FailureKind = success ? "" : "cli_error",
+                FailureReason = "secret-stderr",
                 StructuredResult = new { summary = text, accept, feedback = new[] { "Cover both." } }
             }));
         Add("Reviewer", 1, "review", "No findings.");
@@ -122,13 +141,21 @@ public sealed class RetrospectiveTests
         Add("LessonsLearned", 3, "lessons", "secret-old-analysis");
         var run = Node(new
         {
-            ReviewCycle = 3, RunId = "run", ReviewBaseCommit = f.Head, StartHead = start, CurrentHead = head,
-            RoleCalls = calls, Ledger = new { Findings = new[]
+            ReviewCycle = 3,
+            RunId = "run",
+            ReviewBaseCommit = f.Head,
+            StartHead = start,
+            CurrentHead = head,
+            RoleCalls = calls,
+            Ledger = new
+            {
+                Findings = new[]
             {
                 new { RunId = "run", Source = "review", ReviewCycle = 2, Title = "Sibling", Description = "A related path", ResolvedHead = head },
                 new { RunId = "run", Source = "lessons", ReviewCycle = 2, Title = "secret-old-finding", Description = "", ResolvedHead = "" },
                 new { RunId = "other", Source = "review", ReviewCycle = 2, Title = "secret-old-run", Description = "", ResolvedHead = "" }
-            } }
+            }
+            }
         }).AsObject();
         var evidence = Engine.Retrospective(run, new Repository(f.Repo));
         Assert.DoesNotContain("secret-", evidence.ToJsonString());
@@ -420,8 +447,13 @@ public sealed class RetrospectiveTests
         var state = Runs.Read(path);
         state["PreparedRoleResult"] = Node(new
         {
-            CallId = "saved-critique", Role = "Critic", Phase = "critique", ReviewCycle = 1,
-            RepositoryHead = f.Head, Success = true, OperatorMessageIds = new JsonArray(),
+            CallId = "saved-critique",
+            Role = "Critic",
+            Phase = "critique",
+            ReviewCycle = 1,
+            RepositoryHead = f.Head,
+            Success = true,
+            OperatorMessageIds = new JsonArray(),
             StructuredResult = JsonNode.Parse(Node(Critic).Text("result"))
         });
         Write(path, state);
@@ -447,8 +479,12 @@ public sealed class RetrospectiveTests
         var old = Runs.Read(oldPath).AsObject();
         old["ActiveRoleCall"] = Node(new
         {
-            Role = "Critic", CallId = "old-critic", ThreadId = "old-thread", Phase = "critique",
-            Before = old["Expected"], Backup = repo.Backup(old.Text("RunRoot"))
+            Role = "Critic",
+            CallId = "old-critic",
+            ThreadId = "old-thread",
+            Phase = "critique",
+            Before = old["Expected"],
+            Backup = repo.Backup(old.Text("RunRoot"))
         });
         old["Status"] = "failed";
         Write(oldPath, old);
@@ -498,8 +534,11 @@ public sealed class RetrospectiveTests
         legacy["ReviewCycle"] = 1;
         legacy["ActiveCriticCall"] = Node(new
         {
-            Role = "Critic", CallId = "critic-0010", RepositoryHead = f.Head,
-            IndexFingerprint = snapshot["IndexFingerprint"], RefsFingerprint = snapshot["RefsFingerprint"]
+            Role = "Critic",
+            CallId = "critic-0010",
+            RepositoryHead = f.Head,
+            IndexFingerprint = snapshot["IndexFingerprint"],
+            RefsFingerprint = snapshot["RefsFingerprint"]
         });
         async Task Refuse()
         {
@@ -563,8 +602,14 @@ public sealed class RetrospectiveTests
         state["Stage"] = stage;
         state["ActiveRoleCall"] = Node(new
         {
-            Role = role, Phase = phase, CallId = id, ThreadId = "pending-thread", Model = "gpt-6.2-sol", Thinking = "high",
-            OperatorMessageIds = new JsonArray(), Before = state["Expected"],
+            Role = role,
+            Phase = phase,
+            CallId = id,
+            ThreadId = "pending-thread",
+            Model = "gpt-6.2-sol",
+            Thinking = "high",
+            OperatorMessageIds = new JsonArray(),
+            Before = state["Expected"],
             Backup = analysis ? repo.Backup(first.Text("RunRoot")) : null
         });
         var pointer = Path.Join(f.Home, "analysis-" + Runs.Id(repo.Root) + ".json");
@@ -598,8 +643,12 @@ public sealed class RetrospectiveTests
             }
             else
             {
-                state.Array("Critiques").Add(Node(new { CallId = "old", CoveredReviewCount = 1,
-                    StructuredResult = JsonNode.Parse(Node(Critic).Text("result")) }));
+                state.Array("Critiques").Add(Node(new
+                {
+                    CallId = "old",
+                    CoveredReviewCount = 1,
+                    StructuredResult = JsonNode.Parse(Node(Critic).Text("result"))
+                }));
                 f.Queue(AdviceWithoutOrder, f.Repair(), Accepted, Clean);
             }
         }

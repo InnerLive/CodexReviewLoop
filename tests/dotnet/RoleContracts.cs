@@ -105,7 +105,7 @@ public sealed class RoleContracts
     [Fact]
     public void FreeRoleTasksKeepWorkflowAndApprovalPolicyOutOfDynamicInstructions()
     {
-        foreach (var name in new[] {"architect", "architect-assessment", "fixer"})
+        foreach (var name in new[] { "architect", "architect-assessment", "fixer" })
         {
             var prompt = Prompt(name);
             Assert.DoesNotMatch("(?i)approval role|veto role|majority decision|mandatory redesign", prompt);
@@ -142,7 +142,7 @@ public sealed class RoleContracts
         var file = Path.Join(SourceRoot(), "AGENTS.md");
         Assert.True(new FileInfo(file).Length < 16384);
         var text = File.ReadAllText(file);
-        foreach (var section in new[] {"Repository layout", "Development commands", "Engineering conventions", "Code Review Rules", "Definition of done"})
+        foreach (var section in new[] { "Repository layout", "Development commands", "Engineering conventions", "Code Review Rules", "Definition of done" })
             Assert.Contains("## " + section, text);
     }
 
@@ -192,11 +192,13 @@ public sealed class RoleContracts
 
     static JsonObject SharedState() => Node(new
     {
-        TaskContext = Assignment, ActiveWorkIds = new[] {"W-1"}, Critiques = Array.Empty<object>(),
-        RetainedCandidate = new {Snapshot = new {Refs = new string('x', 50000) + "DO_NOT_SERIALIZE"}},
+        TaskContext = Assignment,
+        ActiveWorkIds = new[] { "W-1" },
+        Critiques = Array.Empty<object>(),
+        RetainedCandidate = new { Snapshot = new { Refs = new string('x', 50000) + "DO_NOT_SERIALIZE" } },
         ArchitectWork = new
         {
-            Goal = new { statement = "CURRENT_GOAL", sources = new[] {"GOAL_SOURCE"}, uncertainties = new[] {"GOAL_UNCERTAINTY"} },
+            Goal = new { statement = "CURRENT_GOAL", sources = new[] { "GOAL_SOURCE" }, uncertainties = new[] { "GOAL_UNCERTAINTY" } },
             Orders = new[] {
                 new {id = "W-1", status = "open", objective = "CURRENT_OBJECTIVE", doneWhen = "CURRENT_DONE", rationale = "PRIVATE_TECHNICAL_EVIDENCE"},
                 new {id = "W-2", status = "open", objective = "OTHER_OBJECTIVE", doneWhen = "OTHER_DONE", rationale = "PRIVATE_TECHNICAL_EVIDENCE"},
@@ -239,7 +241,7 @@ public sealed class RoleContracts
         Assert.Empty(call.Text("schemaPath"));
         Assert.Equal("review", call.Text("callKind"));
         Assert.Equal(["review", "--base", "main"], args[^3..]);
-        foreach (var option in new[] {"-o", "--json", "--output-schema", "resume"}) Assert.DoesNotContain(option, args);
+        foreach (var option in new[] { "-o", "--json", "--output-schema", "resume" }) Assert.DoesNotContain(option, args);
         var value = Assert.Single(args, arg => arg.StartsWith("developer_instructions="));
         return JsonSerializer.Deserialize<string>(value.Split('=', 2)[1])!;
     }
@@ -258,14 +260,14 @@ public sealed class RoleContracts
             foreach (var key in old.Keys) Environment.SetEnvironmentVariable(key, null);
             Environment.SetEnvironmentVariable(log, fixture.Log);
             Environment.SetEnvironmentVariable(plans, fixture.Plan);
-            foreach (var role in new[] {"Reviewer", "Architect", "Fixer", "Critic", "LessonsLearned", "ReviewClassifier"})
+            foreach (var role in new[] { "Reviewer", "Architect", "Fixer", "Critic", "LessonsLearned", "ReviewClassifier" })
             {
                 bool native = role == "Reviewer";
                 var instructions = Engine.Instructions(role, state, Guidance, [], []);
-                foreach (var mode in native ? new[] {"Review", "Review"} : ["Exec", "Resume"])
+                foreach (var mode in native ? new[] { "Review", "Review" } : ["Exec", "Resume"])
                 {
                     var advice = """{"schemaVersion":"2.0","summary":"Inspect","approach":"Check","steps":[],"considerations":[]}""";
-                    fixture.Queue(new {threadId = "fake-thread-123", result = native ? "No actionable findings." : advice});
+                    fixture.Queue(new { threadId = "fake-thread-123", result = native ? "No actionable findings." : advice });
                     var request = new CodexRequest(role, fixture.Repo, "fake", "high", native ? "" : instructions + "\n\nCurrent work.",
                         fixture.FileAt("logs"), Mode: mode, ThreadId: mode == "Resume" ? "fake-thread-123" : "",
                         DeveloperInstructions: native ? instructions : "", ReviewBase: native ? "main" : "", CodexPath: Fixture.Fake,
@@ -291,7 +293,7 @@ public sealed class RoleContracts
                     }
                     var payload = Assert.Single(text.Split('\n'), line => line.StartsWith("{\"taskContext\":"));
                     Assert.Equal(Assignment, JsonNode.Parse(payload).Text("taskContext"));
-                    foreach (var token in new[] {"CURRENT_GOAL", "GOAL_SOURCE", "GOAL_UNCERTAINTY", "CURRENT_OBJECTIVE", "CURRENT_DONE"})
+                    foreach (var token in new[] { "CURRENT_GOAL", "GOAL_SOURCE", "GOAL_UNCERTAINTY", "CURRENT_OBJECTIVE", "CURRENT_DONE" })
                         Assert.Single(Regex.Matches(text, token));
                     Assert.DoesNotMatch("DO_NOT_SERIALIZE|PRIVATE_TECHNICAL_EVIDENCE|RetainedCandidate|outcomeEvidence|Refs|CLOSED_OBJECTIVE", text);
                     Assert.Equal(role != "Fixer", text.Contains("OTHER_OBJECTIVE"));
@@ -328,10 +330,10 @@ public sealed class RoleContracts
         fixture.Git("add", "branch.txt");
         fixture.Git("commit", "-qm", "inspect-branch-history");
         var accept = new { result = """{"schemaVersion":"2.0","accept":true,"summary":"Accepted","feedback":[],"commitMessage":{"subject":"Repair","rationale":"Required","changes":["Update implementation"]},"newOrders":[],"workOutcomes":[],"goalComplete":true}""" };
-        fixture.Queue(new {phase = "orientation", threadId = "architect-thread"},
-            new {result = "- [P1] first-current-finding at README.txt:1"}, new {}, fixture.Repair(), accept,
-            new {result = "- [P2] second-current-finding at README.txt:1"}, new {}, fixture.Repair(text: "repaired"), accept,
-            new {result = "No actionable findings."});
+        fixture.Queue(new { phase = "orientation", threadId = "architect-thread" },
+            new { result = "- [P1] first-current-finding at README.txt:1" }, new { }, fixture.Repair(), accept,
+            new { result = "- [P2] second-current-finding at README.txt:1" }, new { }, fixture.Repair(text: "repaired"), accept,
+            new { result = "No actionable findings." });
         var result = await fixture.Run(0, "--task-context", Assignment, "--reviewer-instructions", Guidance);
         fixture.Drained();
         var calls = fixture.Calls;
@@ -411,12 +413,13 @@ public sealed class RoleContracts
     {
         using var fixture = new Fixture();
         fixture.Configure(max: 1);
-        fixture.Queue(new {phase = "orientation", emitThread = false},
-            new {result = "- [P1] large patch finding"},
-            new {emitThread = false, result = """{"schemaVersion":"3.0","summary":"Inspect","approach":"Review the current worktree.","steps":[],"considerations":[],"orders":[],"selectedWorkIds":[]}"""},
-            new {
+        fixture.Queue(new { phase = "orientation", emitThread = false },
+            new { result = "- [P1] large patch finding" },
+            new { emitThread = false, result = """{"schemaVersion":"3.0","summary":"Inspect","approach":"Review the current worktree.","steps":[],"considerations":[],"orders":[],"selectedWorkIds":[]}""" },
+            new
+            {
                 result = """{"schemaVersion":"3.0","summary":"Changed the implementation.","targetedTest":{"available":false,"executable":"","arguments":[]}}""",
-                mutations = new[] {new {path = "oversized.txt", content = new string('x', 121000)}}
+                mutations = new[] { new { path = "oversized.txt", content = new string('x', 121000) } }
             }, Fixture.Reject);
         var result = await fixture.Run(4);
         var assessment = Assert.Single(fixture.Calls, c => c.Text("schemaPath").Contains("architecture-assessment"));

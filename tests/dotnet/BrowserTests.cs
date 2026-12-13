@@ -41,7 +41,7 @@ internal static class BrowserTests
 
     internal static async Task Intervene(string exe, string home, string id, bool release)
     {
-        var info = new ProcessStartInfo(exe) { ArgumentList = {"ui", "--no-browser"} };
+        var info = new ProcessStartInfo(exe) { ArgumentList = { "ui", "--no-browser" } };
         Fixture.EnvironmentFor(info, home);
         ProcessRunner.Configure(info);
         using var server = Process.Start(info)!;
@@ -54,7 +54,7 @@ internal static class BrowserTests
             launcher = ticket.File;
             using var driver = await Playwright.CreateAsync();
             await using var browser = await Open(driver);
-            var page = await browser.NewPageAsync(new() {ViewportSize = new() {Width = 1250, Height = 800}});
+            var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1250, Height = 800 } });
             var errors = new ConcurrentQueue<string>();
             page.PageError += (_, error) => errors.Enqueue(error);
             page.SetDefaultTimeout(11000);
@@ -72,7 +72,8 @@ internal static class BrowserTests
                 await page.GetByText("Inspect the accepted patch").First.WaitForAsync();
                 var denied = await page.APIRequest.PostAsync($"{ticket.Origin}/api/run/{id}/actions", new()
                 {
-                    Headers = headers, DataObject = new {action = "resume", message = "", target = (string?)null}
+                    Headers = headers,
+                    DataObject = new { action = "resume", message = "", target = (string?)null }
                 });
                 Assert.Equal(409, denied.Status);
                 // Cancelling the confirmation must not start a worker.
@@ -82,8 +83,8 @@ internal static class BrowserTests
                 Assert.Empty(await page.Locator("#notice").InnerTextAsync());
                 accept = true;
                 await page.Locator("#resume").ClickAsync();
-                await page.Locator("#notice").Filter(new() {HasText = "Resume requested"}).WaitForAsync();
-                await page.Locator("#empty").WaitForAsync(new() {Timeout = 65000});
+                await page.Locator("#notice").Filter(new() { HasText = "Resume requested" }).WaitForAsync();
+                await page.Locator("#empty").WaitForAsync(new() { Timeout = 65000 });
             }
             else
             {
@@ -91,18 +92,18 @@ internal static class BrowserTests
                 Assert.Equal(403, (await page.APIRequest.GetAsync(runs, new() { Headers = headers })).Status);
                 var other = await browser.NewPageAsync();
                 var replay = await other.RunAndWaitForResponseAsync(() => other.GotoAsync(file),
-                    ticket.Origin + "/open", new() {Timeout = 8000});
+                    ticket.Origin + "/open", new() { Timeout = 8000 });
                 Assert.Equal(403, replay.Status);
                 await other.CloseAsync();
                 Assert.Equal(2, await page.Locator("#runs button").CountAsync());
-                await page.Locator("#runs button").Filter(new() {HasText = id[..7]}).ClickAsync();
+                await page.Locator("#runs button").Filter(new() { HasText = id[..7] }).ClickAsync();
                 await page.Locator("#detail").WaitForAsync();
                 Assert.Equal("résumé repo", (await page.Locator("#title").InnerTextAsync()).Normalize());
-                if (Environment.GetEnvironmentVariable("REVIEWLOOP_SCREENSHOT") is {Length: > 0} path)
-                    await page.ScreenshotAsync(new() {Path = path});
-                foreach (var section in new[] {"Goal", "Findings", "Roles", "Changes", "Tests", "Interventions", "Diagnostics"})
+                if (Environment.GetEnvironmentVariable("REVIEWLOOP_SCREENSHOT") is { Length: > 0 } path)
+                    await page.ScreenshotAsync(new() { Path = path });
+                foreach (var section in new[] { "Goal", "Findings", "Roles", "Changes", "Tests", "Interventions", "Diagnostics" })
                 {
-                    await page.GetByRole(AriaRole.Button, new() {Name = section, Exact = true}).ClickAsync();
+                    await page.GetByRole(AriaRole.Button, new() { Name = section, Exact = true }).ClickAsync();
                     if (section == "Changes") await page.GetByText("corrected").First.WaitForAsync();
                     if (section == "Interventions") await page.GetByText("REVIEWER_OBSERVATION").First.WaitForAsync();
                 }
@@ -113,7 +114,7 @@ internal static class BrowserTests
                 await page.Locator("#at").SelectOptionAsync("BeforeCommit");
                 await page.Locator("#message").FillAsync("Inspect the accepted patch");
                 await page.Locator("#send").ClickAsync();
-                await page.Locator("#dialog").WaitForAsync(new() {State = WaitForSelectorState.Hidden});
+                await page.Locator("#dialog").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
                 Assert.Contains("published", await page.Locator("#notice").InnerTextAsync());
             }
             Assert.Empty(errors);
@@ -155,7 +156,7 @@ public sealed class WslDashboardTests
         var distro = Environment.GetEnvironmentVariable("REVIEWLOOP_WSL_DISTRO")!;
         var executable = Path.GetFullPath(Environment.GetEnvironmentVariable("REVIEWLOOP_WSL_EXECUTABLE")!);
         ProcessStartInfo Command(params string[] args) =>
-            CodexClient.Launcher("wsl.exe", ["-d", distro, "--cd", "/tmp", "--exec", ..args], clearHelpers: false);
+            CodexClient.Launcher("wsl.exe", ["-d", distro, "--cd", "/tmp", "--exec", .. args], clearHelpers: false);
         string Wsl(params string[] args)
         {
             var result = ProcessRunner.Run(Command(args), "", "", 15);
@@ -184,7 +185,7 @@ public sealed class WslDashboardTests
             {
                 try
                 {
-                    var response = await page.APIRequest.GetAsync(ticket.Origin, new() {Timeout = 1500, MaxRedirects = 0});
+                    var response = await page.APIRequest.GetAsync(ticket.Origin, new() { Timeout = 1500, MaxRedirects = 0 });
                     Assert.Equal(200, response.Status);
                     Assert.Contains("ReviewLoop", await response.TextAsync());
                     break;
@@ -192,7 +193,7 @@ public sealed class WslDashboardTests
                 catch (PlaywrightException) when (clock.Elapsed.TotalSeconds < 15) { await Task.Delay(250); }
             }
             await page.GotoAsync(new Uri(launcher).AbsoluteUri);
-            await page.Locator("#connection").Filter(new() {HasText = "Local"}).WaitForAsync(new() {Timeout = 15000});
+            await page.Locator("#connection").Filter(new() { HasText = "Local" }).WaitForAsync(new() { Timeout = 15000 });
             Assert.Equal("0", await page.Locator("#count").InnerTextAsync());
             Assert.Equal(ticket.Origin, new Uri(page.Url).GetLeftPart(UriPartial.Authority));
         }

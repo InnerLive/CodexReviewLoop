@@ -89,7 +89,7 @@ internal static class Runs
         var state = Read(entry.Path);
         var root = Path.GetDirectoryName(entry.Path)!;
         if (state["Format"]?.ToString() != "reviewloop-dotnet-1" ||
-            state["RunRoot"]?.ToString() is not {Length: > 0} savedRoot ||
+            state["RunRoot"]?.ToString() is not { Length: > 0 } savedRoot ||
             Canonical(root) != Canonical(savedRoot) || Path.GetFileName(savedRoot) != state["RunId"]?.ToString())
             throw new InvalidDataException("Mismatched run identity.");
         root = savedRoot;
@@ -100,7 +100,8 @@ internal static class Runs
             live = !process.HasExited && Identity(process) == (entry.Started, entry.BootId);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
-            System.ComponentModel.Win32Exception or FileNotFoundException or DirectoryNotFoundException) { }
+            System.ComponentModel.Win32Exception or FileNotFoundException or DirectoryNotFoundException)
+        { }
         string Field(string key) => state[key]?.GetValue<string>() is { Length: > 0 } value ? value :
             throw new InvalidDataException($"Missing run field {key}.");
         int Count(string key) => state[key]?.GetValue<int>() ?? throw new InvalidDataException($"Missing run field {key}.");

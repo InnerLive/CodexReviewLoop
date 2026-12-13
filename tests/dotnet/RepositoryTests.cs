@@ -387,8 +387,13 @@ public sealed class RepositoryTests : RepositoryFixture
         var before = Repo.Snapshot();
         var state = new JsonObject
         {
-            ["RunRoot"] = Logs, ["RunId"] = "run", ["RepoPath"] = Repo.Root, ["Status"] = "failed",
-            ["CurrentHead"] = Repo.Head, ["Branch"] = Repo.Branch, ["ReviewBase"] = "main",
+            ["RunRoot"] = Logs,
+            ["RunId"] = "run",
+            ["RepoPath"] = Repo.Root,
+            ["Status"] = "failed",
+            ["CurrentHead"] = Repo.Head,
+            ["Branch"] = Repo.Branch,
+            ["ReviewBase"] = "main",
             ["ReviewBaseCommit"] = Repo.Head,
             ["ActiveRoleCall"] = new JsonObject { ["Role"] = "Fixer", ["Before"] = before }
         };
@@ -400,10 +405,16 @@ public sealed class RepositoryTests : RepositoryFixture
         var proof = JsonNode.Parse(File.ReadAllBytes(failure.Text("Path")))!;
         var evidence = new JsonObject
         {
-            ["SchemaVersion"] = "1.0", ["OperatorApproved"] = true, ["RepoPath"] = Repo.Root,
-            ["Failure"] = failure.DeepClone(), ["RunId"] = "run", ["CallId"] = "call",
-            ["ReviewBaseCommit"] = Repo.Head, ["Ledger"] = Proof(ledger),
-            ["ExternalActorEvidence"] = new JsonArray(Proof(actor)), ["RoleEvidence"] = new JsonArray(Proof(role)),
+            ["SchemaVersion"] = "1.0",
+            ["OperatorApproved"] = true,
+            ["RepoPath"] = Repo.Root,
+            ["Failure"] = failure.DeepClone(),
+            ["RunId"] = "run",
+            ["CallId"] = "call",
+            ["ReviewBaseCommit"] = Repo.Head,
+            ["Ledger"] = Proof(ledger),
+            ["ExternalActorEvidence"] = new JsonArray(Proof(actor)),
+            ["RoleEvidence"] = new JsonArray(Proof(role)),
             ["ApprovedRefDelta"] = proof.Array("RefDelta").DeepClone()
         };
         JsonObject Check(bool dry = false)

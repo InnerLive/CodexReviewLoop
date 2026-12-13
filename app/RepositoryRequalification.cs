@@ -38,10 +38,14 @@ internal sealed partial class Repository
         var path = Path.Combine(runRoot, $"fixer-{Guid.NewGuid():N}-repository-identity-failure.json");
         var failure = new JsonObject
         {
-            ["CallId"] = callId, ["ObservedAt"] = Checkpoint.Stamp,
-            ["ChangedFields"] = Checkpoint.Node(changed), ["BeforeInventoryAvailable"] = true,
-            ["AfterInventoryAvailable"] = true, ["Before"] = before.Pick(IdentityFields),
-            ["After"] = after.Pick(IdentityFields), ["RefDelta"] = Delta(before, after)
+            ["CallId"] = callId,
+            ["ObservedAt"] = Checkpoint.Stamp,
+            ["ChangedFields"] = Checkpoint.Node(changed),
+            ["BeforeInventoryAvailable"] = true,
+            ["AfterInventoryAvailable"] = true,
+            ["Before"] = before.Pick(IdentityFields),
+            ["After"] = after.Pick(IdentityFields),
+            ["RefDelta"] = Delta(before, after)
         };
         Checkpoint.Write(path, failure, replace: false);
         var binding = Binding(path);
@@ -132,11 +136,18 @@ internal sealed partial class Repository
         var plan = new JsonObject
         {
             ["Status"] = ack != null ? "already_requalified" : dryRun ? "requalification_ready" : "requalified",
-            ["ExitCode"] = 0, ["RunRoot"] = root, ["StatePath"] = statePath,
-            ["EvidenceSha256"] = sha, ["StateSha256"] = stateHash, ["Candidate"] = observed,
-            ["Failure"] = failure.DeepClone(), ["ApprovedRefDelta"] = expectedDelta,
-            ["ApprovedInterveningRefDelta"] = intervening.DeepClone(), ["DryRun"] = dryRun,
-            ["CandidateApproved"] = evidence["Candidate"] != null, ["QualificationClaim"] = false
+            ["ExitCode"] = 0,
+            ["RunRoot"] = root,
+            ["StatePath"] = statePath,
+            ["EvidenceSha256"] = sha,
+            ["StateSha256"] = stateHash,
+            ["Candidate"] = observed,
+            ["Failure"] = failure.DeepClone(),
+            ["ApprovedRefDelta"] = expectedDelta,
+            ["ApprovedInterveningRefDelta"] = intervening.DeepClone(),
+            ["DryRun"] = dryRun,
+            ["CandidateApproved"] = evidence["Candidate"] != null,
+            ["QualificationClaim"] = false
         };
         if (dryRun || ack != null) return plan;
         var receipt = evidence.DeepClone().AsObject();
@@ -156,8 +167,10 @@ internal sealed partial class Repository
         VerifyProofs();
         acks.Add(new JsonObject
         {
-            ["EvidenceSha256"] = sha, ["Candidate"] = observed.DeepClone(),
-            ["FailedCall"] = active.DeepClone(), ["Receipt"] = receiptBinding
+            ["EvidenceSha256"] = sha,
+            ["Candidate"] = observed.DeepClone(),
+            ["FailedCall"] = active.DeepClone(),
+            ["Receipt"] = receiptBinding
         });
         state["ExternalRefRequalifications"] = acks;
         state["RequalifiedCandidate"] = observed.DeepClone();

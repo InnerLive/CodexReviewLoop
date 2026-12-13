@@ -29,10 +29,23 @@ public sealed class OperatorTests : IDisposable
         Directory.CreateDirectory(Runs.Index);
         state = Node(new
         {
-            Format = "reviewloop-dotnet-1", RunId = Path.GetFileName(RunRoot), RunRoot, RepoPath = Repo,
-            Branch = "main", ReviewBase = "HEAD", ReviewBaseCommit = "base", CreatedAt = Stamp, UpdatedAt = Stamp,
-            CurrentHead = "head", Status = "running", Stage = "initialized", ReviewCycle = 0, CleanPasses = 0,
-            ReviewCyclesThisInvocation = 0, ActiveFindingIds = Array.Empty<string>(), ActiveWorkIds = Array.Empty<string>(),
+            Format = "reviewloop-dotnet-1",
+            RunId = Path.GetFileName(RunRoot),
+            RunRoot,
+            RepoPath = Repo,
+            Branch = "main",
+            ReviewBase = "HEAD",
+            ReviewBaseCommit = "base",
+            CreatedAt = Stamp,
+            UpdatedAt = Stamp,
+            CurrentHead = "head",
+            Status = "running",
+            Stage = "initialized",
+            ReviewCycle = 0,
+            CleanPasses = 0,
+            ReviewCyclesThisInvocation = 0,
+            ActiveFindingIds = Array.Empty<string>(),
+            ActiveWorkIds = Array.Empty<string>(),
             Operator = new { Version = 1, Revisions = new { Architect = 0, Fixer = 0, Reviewer = 0 }, Requests = Array.Empty<string>() }
         }).AsObject();
         op = new Operator(state);
@@ -217,8 +230,13 @@ public sealed class OperatorTests : IDisposable
     [Fact]
     public void StatusOnlyPublishesCompactCandidateAndCommitFacts()
     {
-        state["RetainedCandidate"] = Node(new { ClusterId = "candidate", Attempt = 2,
-            Snapshot = new { Head = "head", Fingerprint = "tree", Untracked = "PRIVATE" }, Artifact = "PRIVATE" });
+        state["RetainedCandidate"] = Node(new
+        {
+            ClusterId = "candidate",
+            Attempt = 2,
+            Snapshot = new { Head = "head", Fingerprint = "tree", Untracked = "PRIVATE" },
+            Artifact = "PRIVATE"
+        });
         state["PendingCommit"] = Node(new { PreHead = "head", ExpectedCommit = "commit", Verification = "PRIVATE" });
         state["PartialFixRecovery"] = Node(new { Details = "PRIVATE" });
         state["ActiveFindingIds"] = Node(new[] { "finding" });
@@ -328,8 +346,10 @@ public sealed class OperatorTests : IDisposable
         File.WriteAllText(Path.Join(op.Mailbox, ".unpublished.tmp"), "{");
         var expected = new Dictionary<string, string>
         {
-            [wrong] = "run identity mismatch", [bad] = "invalid request",
-            [version] = "unknown request version", ["invalid"] = "invalid request"
+            [wrong] = "run identity mismatch",
+            [bad] = "invalid request",
+            [version] = "unknown request version",
+            ["invalid"] = "invalid request"
         };
         var before = Directory.GetFiles(op.Mailbox).ToDictionary(p => p, File.ReadAllBytes);
         var status = Status();
@@ -458,8 +478,14 @@ public sealed class OperatorTests : IDisposable
         reached["Status"] = "reached";
         reached["Reached"] = "CommitRecovery";
         var release = Guid.NewGuid().ToString();
-        op.Data["Pause"] = Node(new { At = "CommitRecovery", Stage = "committing", RequestIds = new[] { id },
-            UserPauseId = release, Backup = "PRIVATE_BACKUP" });
+        op.Data["Pause"] = Node(new
+        {
+            At = "CommitRecovery",
+            Stage = "committing",
+            RequestIds = new[] { id },
+            UserPauseId = release,
+            Backup = "PRIVATE_BACKUP"
+        });
         state["Status"] = "paused";
         Save();
         var status = Status();

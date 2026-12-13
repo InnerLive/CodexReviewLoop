@@ -93,7 +93,7 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void ExecAndResumeUseShortPathsAndDistinctDurableArtifacts()
     {
-        Plan(new {threadId = "thread-7"}, new {});
+        Plan(new { threadId = "thread-7" }, new { });
         var result = CodexClient.Invoke(request);
         Assert.True(result.Success, result.FailureReason);
         Assert.False(result.StructuredResult!["hasFindings"]!.GetValue<bool>());
@@ -124,8 +124,8 @@ public sealed class TransportIntegration : IDisposable
     [InlineData("unauthorized", "authentication")]
     public void FastRequestKeepsItsTierAndDoesNotFallback(string stderr, string kind)
     {
-        Plan(new {stderr, exitCode = 1});
-        var result = CodexClient.Invoke(request with {Speed = "fast", MaxAttempts = 3});
+        Plan(new { stderr, exitCode = 1 });
+        var result = CodexClient.Invoke(request with { Speed = "fast", MaxAttempts = 3 });
         Assert.Equal(kind, result.FailureKind);
         Assert.Contains(Assert.Single(Calls)["arguments"]!.AsArray(), a => a!.ToString() == "service_tier='fast'");
     }
@@ -134,14 +134,14 @@ public sealed class TransportIntegration : IDisposable
     public void LongReviewerGuidanceRoundTripsAndWindowsOverflowsFailBeforeLaunch()
     {
         var guidance = new string('a', 1200) + " 你好 😀 \"example\"";
-        Plan(new {result = "No findings."});
-        var review = request with {Role = "Reviewer", Mode = "Review", Prompt = "", SchemaPath = "", ReviewBase = "HEAD", DeveloperInstructions = guidance};
+        Plan(new { result = "No findings." });
+        var review = request with { Role = "Reviewer", Mode = "Review", Prompt = "", SchemaPath = "", ReviewBase = "HEAD", DeveloperInstructions = guidance };
         Assert.True(CodexClient.Invoke(review).Success);
         var args = Calls[0]["arguments"]!.AsArray().Select(arg => arg!.ToString());
         var setting = Assert.Single(args, x => x.StartsWith("developer_instructions="));
         Assert.Equal(guidance, JsonSerializer.Deserialize<string>(setting.Split('=', 2)[1]));
         if (!OperatingSystem.IsWindows()) return;
-        var error = Assert.Throws<InvalidOperationException>(() => CodexClient.Invoke(review with {DeveloperInstructions = new string('a', 40000)}));
+        var error = Assert.Throws<InvalidOperationException>(() => CodexClient.Invoke(review with { DeveloperInstructions = new string('a', 40000) }));
         Assert.Contains("maximum is 32767", error.Message);
         Assert.Single(Calls);
     }
@@ -185,8 +185,8 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void InvalidJsonRetriesOnOriginalThread()
     {
-        Plan(new {threadId = "original", result = "bad"}, new {});
-        var result = CodexClient.Invoke(request with {MaxAttempts = 2});
+        Plan(new { threadId = "original", result = "bad" }, new { });
+        var result = CodexClient.Invoke(request with { MaxAttempts = 2 });
         Assert.True(result.Success, result.FailureReason);
         Assert.Equal("invalid_structured_output", result.Attempts[0].FailureKind);
         Assert.Equal("original", Calls[1]["resumeThreadId"]!.ToString());
@@ -196,9 +196,12 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void SemanticRejectionResumesSameThreadAndDeletesStaleOutput()
     {
-        Plan(new {threadId = "original"}, new {skipResult = true});
-        var result = CodexClient.Invoke(request with { MaxAttempts = 2,
-            ValidateStructuredResult = _ => throw new InvalidDataException("missing evidence") });
+        Plan(new { threadId = "original" }, new { skipResult = true });
+        var result = CodexClient.Invoke(request with
+        {
+            MaxAttempts = 2,
+            ValidateStructuredResult = _ => throw new InvalidDataException("missing evidence")
+        });
         Assert.False(result.Success);
         Assert.Equal("invalid_structured_output", result.Attempts[0].FailureKind);
         Assert.Equal("invalid_output", result.Attempts[1].FailureKind);
@@ -212,7 +215,7 @@ public sealed class TransportIntegration : IDisposable
     [InlineData(false, "exec")]
     public void RetriesGenuineTransientErrorsKeepingUsageAndPriorLogs(bool emitThread, string retry)
     {
-        Plan(new { emitThread, exitCode = 1, stderr = "connection reset 500" }, new {});
+        Plan(new { emitThread, exitCode = 1, stderr = "connection reset 500" }, new { });
         var result = CodexClient.Invoke(request with { MaxAttempts = 2 });
         Assert.True(result.Success, result.FailureReason);
         Assert.Equal(retry, Calls[1]["callKind"]!.ToString());
@@ -225,8 +228,8 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void RetryChecksRepositoryBeforeStartingAnotherProcess()
     {
-        Plan(new {stderr = "connection reset", exitCode = 1});
-        var call = request with {MaxAttempts = 2, BeforeRetry = () => throw new InvalidDataException("identity mismatch")};
+        Plan(new { stderr = "connection reset", exitCode = 1 });
+        var call = request with { MaxAttempts = 2, BeforeRetry = () => throw new InvalidDataException("identity mismatch") };
         Assert.Throws<InvalidDataException>(() => CodexClient.Invoke(call));
         Assert.Single(Calls);
     }
@@ -234,9 +237,13 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void FailureDoesNotExposeCommandTranscriptOrLeakSecretsIntoRetryDecisions()
     {
-        Plan(new {stderr = "Broken. Authorization: Bearer must-be-secret", exitCode = 1,
-            commands = new[] {new {command = "private-command", exitCode = 1, output = "timeout 500 password=must-be-secret"}}});
-        var result = CodexClient.Invoke(request with {MaxAttempts = 2});
+        Plan(new
+        {
+            stderr = "Broken. Authorization: Bearer must-be-secret",
+            exitCode = 1,
+            commands = new[] { new { command = "private-command", exitCode = 1, output = "timeout 500 password=must-be-secret" } }
+        });
+        var result = CodexClient.Invoke(request with { MaxAttempts = 2 });
         Assert.Equal("cli_error", result.FailureKind);
         Assert.Single(Calls);
         Assert.DoesNotContain("private-command", result.FailureReason);
@@ -248,8 +255,8 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void DirtyThreadlessFixerCannotRunAgain()
     {
-        Plan(new {emitThread = false, result = "invalid", mutations = new[] { new {path = "partial.txt", content = "owned"} }});
-        var result = CodexClient.Invoke(request with {Role = "Fixer", MaxAttempts = 3});
+        Plan(new { emitThread = false, result = "invalid", mutations = new[] { new { path = "partial.txt", content = "owned" } } });
+        var result = CodexClient.Invoke(request with { Role = "Fixer", MaxAttempts = 3 });
         Assert.Equal("unsafe_partial_mutation", result.FailureKind);
         Assert.Single(result.Attempts);
         Assert.Equal("owned", File.ReadAllText(Path.Join(request.RepoPath, "partial.txt")));
@@ -258,15 +265,19 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void FailedCommandsMalformedEventsAndQuotedSafeguardsDoNotRestartTheTurn()
     {
-        Plan(new {rawEvents = new[] { "broken-event",
+        Plan(new
+        {
+            rawEvents = new[] { "broken-event",
             """{"type":"item.completed","item":{"type":"command_execution","command":"policy","status":"declined","exit_code":1}}""",
             """{"type":"error","message":"authorization:secret-text","authorization":"secret-text","nested":{"access_token":"secret-text"}}"""
-        }, commands = new[] {
+        },
+            commands = new[] {
             new {command = "rg needle", exitCode = 1, output = ""},
             new {command = "custom_test", exitCode = 2, output = Notice},
             new {command = "custom_test", exitCode = 0, output = "now passing"}
-        }});
-        var result = CodexClient.Invoke(request with {MaxAttempts = 3});
+        }
+        });
+        var result = CodexClient.Invoke(request with { MaxAttempts = 3 });
         Assert.True(result.Success, result.FailureReason);
         Assert.Single(Calls);
         var transcript = File.ReadAllText(result.JsonlPath);
@@ -280,7 +291,7 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void ExplicitTurnFailureOutranksValidOutput()
     {
-        Plan(new {rawEvents = new[] { """{"type":"turn.failed","error":{"message":"failed"}}""" }});
+        Plan(new { rawEvents = new[] { """{"type":"turn.failed","error":{"message":"failed"}}""" } });
         var result = CodexClient.Invoke(request);
         Assert.Equal("turn_failed", result.FailureKind);
         Assert.Null(result.StructuredResult);
@@ -290,10 +301,13 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void ModelSafeguardsAreTerminalEvenWithZeroExitAndTransientLookingCommandText()
     {
-        Plan(new { rawEvents = new[] {
+        Plan(new
+        {
+            rawEvents = new[] {
             """{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"timeout 500"}}""",
             """{"type":"turn.failed","error":{"code":"cyber_policy","message":"Policy check blocked."}}"""
-        }});
+        }
+        });
         var result = CodexClient.Invoke(request with { MaxAttempts = 3 });
         Assert.Equal("cyber_safeguard", result.FailureKind);
         Assert.Single(Calls);
@@ -315,7 +329,7 @@ public sealed class TransportIntegration : IDisposable
     public void BrokenInputCannotReturnSuccessfulResult()
     {
         Set("CODEX_REVIEW_LOOP_FAKE_CLOSE_INPUT", "true");
-        Plan(new {});
+        Plan(new { });
         var result = CodexClient.Invoke(request with { Prompt = new string('x', 8000000) });
         Assert.False(result.Success);
         Assert.Equal("input_write_error", result.FailureKind);
@@ -326,8 +340,12 @@ public sealed class TransportIntegration : IDisposable
     {
         const string secret = "must-never-be-stored";
         Plan(new { stderr = "password=" + secret, result = new { schemaVersion = "2.0", reviewerFeedback = "authorization=" + secret, architectFeedback = "check", fixerFeedback = "correct" } });
-        var result = CodexClient.Invoke(request with { Role = "Critic", OutputMode = "detailed",
-            SchemaPath = Path.Join(AppContext.BaseDirectory, "schemas", "critic-v2.schema.json") });
+        var result = CodexClient.Invoke(request with
+        {
+            Role = "Critic",
+            OutputMode = "detailed",
+            SchemaPath = Path.Join(AppContext.BaseDirectory, "schemas", "critic-v2.schema.json")
+        });
         Assert.True(result.Success, result.FailureReason);
         Assert.DoesNotContain(secret, result.StructuredResult!.ToJsonString());
         Assert.DoesNotContain(secret, string.Join('\n', status));
@@ -338,7 +356,7 @@ public sealed class TransportIntegration : IDisposable
     public void TimeoutReapsDescendantAndReportsInactivity()
     {
         var path = Path.Join(root.FullName, "child.pid");
-        Plan(new {childPidPath = path, hangMs = 30000});
+        Plan(new { childPidPath = path, hangMs = 30000 });
         var result = CodexClient.Invoke(request with { InactivityTimeoutSeconds = 3, HeartbeatSeconds = 1 });
         Assert.Equal(124, result.ExitCode);
         Assert.Equal("timeout", result.FailureKind);
@@ -351,10 +369,13 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void ProductiveRoleCanOutliveInactivityWindowAndCheckpointThreadWhileStreaming()
     {
-        Plan(new {commands = new[] { new { command = "one", delayMs = 1200 }, new { command = "two", delayMs = 1200 } }});
+        Plan(new { commands = new[] { new { command = "one", delayMs = 1200 }, new { command = "two", delayMs = 1200 } } });
         string? saved = null;
         bool sawLiveLog = false;
-        var result = CodexClient.Invoke(request with { InactivityTimeoutSeconds = 2, OutputMode = "balanced",
+        var result = CodexClient.Invoke(request with
+        {
+            InactivityTimeoutSeconds = 2,
+            OutputMode = "balanced",
             OnThreadStarted = id => saved = id,
             Status = text =>
             {
@@ -362,7 +383,8 @@ public sealed class TransportIntegration : IDisposable
                 var file = Directory.GetFiles(request.LogRoot, "*.jsonl").Single();
                 using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
                 sawLiveLog = reader.ReadToEnd().Contains(saved!) && Directory.GetFiles(request.LogRoot, "*.result.json").Length == 0;
-            }});
+            }
+        });
         Assert.True(result.Success, result.FailureReason);
         Assert.True(sawLiveLog);
         Assert.Equal(result.ThreadId, saved);
@@ -372,10 +394,10 @@ public sealed class TransportIntegration : IDisposable
     [Fact]
     public void DisabledInactivityStillHonorsCancellationAfterCheckpoint()
     {
-        Plan(new {hangMs = 30000});
+        Plan(new { hangMs = 30000 });
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         string? saved = null;
-        var call = request with { InactivityTimeoutSeconds = 0, OnThreadStarted = id => {saved = id; stop.Cancel();} };
+        var call = request with { InactivityTimeoutSeconds = 0, OnThreadStarted = id => { saved = id; stop.Cancel(); } };
         Assert.Throws<OperationCanceledException>(() => CodexClient.Invoke(call, stop.Token));
         Assert.NotNull(saved);
         Assert.Single(Calls);
@@ -386,7 +408,7 @@ public sealed class TransportIntegration : IDisposable
     {
         var output = Path.Join(root.FullName, "stdout");
         var info = CodexClient.Launcher(request.CodexPath, ["exec", "-C", request.RepoPath, "-"]);
-        Plan(new {rawEvents = Enumerable.Repeat(new string('x', 200), 5000)});
+        Plan(new { rawEvents = Enumerable.Repeat(new string('x', 200), 5000) });
         var result = ProcessRunner.Run(info, output, Path.Join(root.FullName, "stderr"), 30);
         Assert.Equal(0, result.ExitCode);
         Assert.True(result.Stdout.Length <= 65536);

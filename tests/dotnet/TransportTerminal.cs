@@ -24,7 +24,7 @@ public sealed class TransportTerminal : IDisposable
     {
         using var fixture = new Fixture();
         fixture.Queue(new { result = "No findings.", signalPath = fixture.Test, waitForPath = fixture.Signal });
-        var running = fixture.Cli(0, [..fixture.Options, "--json"]);
+        var running = fixture.Cli(0, [.. fixture.Options, "--json"]);
         try
         {
             await Fixture.Wait(fixture.Test, running);

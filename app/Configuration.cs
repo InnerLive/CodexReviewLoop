@@ -115,7 +115,7 @@ internal sealed partial class Configuration
         Name = Line(data["Name"], "Name");
         if (Name is "." or ".." || Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidDataException("Name must be a safe directory name.");
-        if (data["RepositoryPath"] is {} binding)
+        if (data["RepositoryPath"] is { } binding)
         {
             if (binding is not string configured)
                 throw new InvalidDataException("RepositoryPath must be a string.");
@@ -133,7 +133,7 @@ internal sealed partial class Configuration
             ?? throw new InvalidDataException("ReviewerInstructions must be a string.");
         var root = Environment.ExpandEnvironmentVariables(Line(data["LogRoot"], "LogRoot"));
         LogRoot = Path.Combine(Path.GetFullPath(root, Path.GetDirectoryName(path)!), "reviewloop-vNext");
-        if (data["ModelTier"] is {} tier) ModelTier = ValidateTier(tier);
+        if (data["ModelTier"] is { } tier) ModelTier = ValidateTier(tier);
 
         // Validate legacy CriticInterval even when an explicit threshold wins.
         int legacy = Number("CriticInterval", 5, true);
@@ -223,9 +223,14 @@ internal sealed partial class Configuration
         // even if the file is replaced during preflight.
         var pinned = new
         {
-            ConfigPath, Name, RepositoryPath = repositoryPath, LogRoot,
-            ReviewBase = reviewBase, ReviewerInstructions = reviewerInstructions ?? ReviewerInstructions,
-            TaskContext = taskContext, Version = typeof(Configuration).Assembly.ManifestModule.ModuleVersionId
+            ConfigPath,
+            Name,
+            RepositoryPath = repositoryPath,
+            LogRoot,
+            ReviewBase = reviewBase,
+            ReviewerInstructions = reviewerInstructions ?? ReviewerInstructions,
+            TaskContext = taskContext,
+            Version = typeof(Configuration).Assembly.ManifestModule.ModuleVersionId
         };
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(pinned));

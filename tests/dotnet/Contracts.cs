@@ -31,8 +31,15 @@ public class Contracts
     [InlineData("lessons_learned_analyzing", 1, false, true, false, NextStep.ProcessWork)]
     public void RemainingWork(string stage, int used, bool clean, bool work, bool required, NextStep expected)
     {
-        var cycle = new ReviewCycle { Stage = stage, Used = used, Budget = 1, Clean = clean,
-            HasWork = work, RequiredFix = required };
+        var cycle = new ReviewCycle
+        {
+            Stage = stage,
+            Used = used,
+            Budget = 1,
+            Clean = clean,
+            HasWork = work,
+            RequiredFix = required
+        };
         Assert.Equal(expected, cycle.Next());
     }
 

@@ -24,15 +24,15 @@ public sealed class TransportLive
             var client = new GitClient("git", ProcessRunner.CheckCommandLine);
             string Git(params string[] args)
             {
-                var response = client.Run(["-C", repo, ..args]);
+                var response = client.Run(["-C", repo, .. args]);
                 Assert.True(response.ExitCode == 0, Safe.Text(response.Stderr));
                 return response.Stdout.TrimEnd();
             }
             // Never inherit a caller's repository identity or index.
-            foreach (var name in new[] {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"})
+            foreach (var name in new[] { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR" })
                 Assert.Null(Environment.GetEnvironmentVariable(name));
             Git("init", "-q", "-b", "fixture");
-            foreach (var line in new[] {"An example.", "A small example."})
+            foreach (var line in new[] { "An example.", "A small example." })
             {
                 File.WriteAllText(Path.Join(repo, "README.md"), line + "\n");
                 Git("add", "README.md");
@@ -68,7 +68,8 @@ public sealed class TransportLive
             AssertUnchanged();
             var again = CodexClient.Invoke(request with
             {
-                Mode = "Resume", ThreadId = first.ThreadId,
+                Mode = "Resume",
+                ThreadId = first.ThreadId,
                 Prompt = "Classify only this new synthetic review. Use schemaVersion 1.0. No commands or file access. Review: [P1] Correct the broken link to the missing guide in README.md:2."
             });
             Assert.True(again.Success, again.FailureReason);

@@ -51,8 +51,14 @@ public sealed class RepositoryRecoveryTests
         state["ExecutionBinding"] = Hash(old + "\n" + id);
         state["ActiveRoleCall"] = Node(new
         {
-            Role = "Fixer", Phase = "fix", CallId = "failed-fixer", ThreadId = "preserved-thread",
-            Model = "gpt-6.1-sol", Thinking = "high", Before = state["Expected"], OperatorMessageIds = new JsonArray()
+            Role = "Fixer",
+            Phase = "fix",
+            CallId = "failed-fixer",
+            ThreadId = "preserved-thread",
+            Model = "gpt-6.1-sol",
+            Thinking = "high",
+            Before = state["Expected"],
+            OperatorMessageIds = new JsonArray()
         });
         state["Stage"] = "strategy_ready";
         state["ActiveFixAttempt"] = 1;
@@ -91,9 +97,16 @@ public sealed class RepositoryRecoveryTests
         File.WriteAllText(role, "closed fixer evidence");
         var evidence = Node(new
         {
-            SchemaVersion = "1.0", OperatorApproved = true, RepoPath = repo.Root, RunId = id,
-            CallId = "failed-fixer", ReviewBaseCommit = failed.Text("ReviewBaseCommit"), Failure = binding,
-            ApprovedRefDelta = proof["RefDelta"], Ledger = Proof(ledger), ExternalActorEvidence = new[] { Proof(actor) },
+            SchemaVersion = "1.0",
+            OperatorApproved = true,
+            RepoPath = repo.Root,
+            RunId = id,
+            CallId = "failed-fixer",
+            ReviewBaseCommit = failed.Text("ReviewBaseCommit"),
+            Failure = binding,
+            ApprovedRefDelta = proof["RefDelta"],
+            Ledger = Proof(ledger),
+            ExternalActorEvidence = new[] { Proof(actor) },
             RoleEvidence = new[] { Proof(role) }
         }).AsObject();
         var package = f.FileAt("approval.json");

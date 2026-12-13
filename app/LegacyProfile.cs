@@ -181,8 +181,16 @@ internal sealed class LegacyProfile(string text)
         if (offset >= text.Length) throw Error("Unterminated escape sequence.");
         return text[offset++] switch
         {
-            '0' => '\0', 'a' => '\a', 'b' => '\b', 'e' => '\u001b', 'f' => '\f', 'n' => '\n',
-            'r' => '\r', 't' => '\t', 'v' => '\v', 'u' => throw Error("Use literal Unicode characters."),
+            '0' => '\0',
+            'a' => '\a',
+            'b' => '\b',
+            'e' => '\u001b',
+            'f' => '\f',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'v' => '\v',
+            'u' => throw Error("Use literal Unicode characters."),
             var literal => literal
         };
     }

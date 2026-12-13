@@ -110,7 +110,9 @@ internal static partial class CodexClient
         var template = File.ReadAllText(Path.Join(AppContext.BaseDirectory, "prompts", name));
         string prompt = Regex.Replace(template, @"\{\{(ROLE|FAILURE_REASON|ORIGINAL_TASK)\}\}", m => m.Groups[1].Value switch
         {
-            "ROLE" => original.Role, "FAILURE_REASON" => reason, _ => original.Prompt
+            "ROLE" => original.Role,
+            "FAILURE_REASON" => reason,
+            _ => original.Prompt
         });
         return original with { Mode = thread.Length > 0 ? "Resume" : "Exec", ThreadId = thread, Prompt = prompt };
     }
@@ -142,8 +144,12 @@ internal static partial class CodexClient
         // A Fixer retry needs the driver's durable mutation checkpoint and exact candidate identity.
         var max = request.Role == "Fixer" ? 1 : request.MaxAttempts;
         var executable = Resolve(request.CodexPath);
-        request = request with { RepoPath = Path.GetFullPath(request.RepoPath), LogRoot = Path.GetFullPath(request.LogRoot),
-            CallId = request.CallId.Length > 0 ? request.CallId : Guid.NewGuid().ToString("N") };
+        request = request with
+        {
+            RepoPath = Path.GetFullPath(request.RepoPath),
+            LogRoot = Path.GetFullPath(request.LogRoot),
+            CallId = request.CallId.Length > 0 ? request.CallId : Guid.NewGuid().ToString("N")
+        };
         Directory.CreateDirectory(request.LogRoot);
         bool clean = Clean(request.RepoPath);
         bool native = request.Mode == "Review";
@@ -223,7 +229,7 @@ internal static partial class CodexClient
             if (exit == 0)
             {
                 File.WriteAllText(result, text);
-                var count = usage is {InputTokens: 0, CachedInputTokens: 0, OutputTokens: 0} ? "usage not reported by CLI" :
+                var count = usage is { InputTokens: 0, CachedInputTokens: 0, OutputTokens: 0 } ? "usage not reported by CLI" :
                     $"{Math.Max(0, usage.InputTokens - usage.CachedInputTokens)} new input · {usage.CachedInputTokens} cached input · {usage.OutputTokens} output tokens";
                 status?.Invoke($"{request.Role} completed · {ConsoleRenderer.Duration(process.Duration)} · {count}");
             }

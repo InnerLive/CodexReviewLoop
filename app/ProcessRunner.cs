@@ -196,7 +196,8 @@ internal static class ProcessRunner
             if (path.Length == 0) return;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             writer = new StreamWriter(new FileStream(path, append ? FileMode.Append : FileMode.Create,
-                FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false)) { AutoFlush = true };
+                FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false))
+            { AutoFlush = true };
         }
 
         internal void Write(string line)

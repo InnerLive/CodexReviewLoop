@@ -211,18 +211,32 @@ internal static class Profiles
         if (existingOnly) throw new FileNotFoundException("Missing profile for recovery.");
         var solutions = Directory.EnumerateFiles(repo).Where(p => Path.GetExtension(p).ToLowerInvariant() is ".sln" or ".slnx").ToList();
         List<object> gates = [];
-        if (solutions.Count == 1) gates.Add(new Hashtable {
-            ["Name"]="Solution tests", ["FilePath"]="dotnet", ["Arguments"]=new[] { "test", "./" + Path.GetFileName(solutions[0]) }
+        if (solutions.Count == 1) gates.Add(new Hashtable
+        {
+            ["Name"] = "Solution tests",
+            ["FilePath"] = "dotnet",
+            ["Arguments"] = new[] { "test", "./" + Path.GetFileName(solutions[0]) }
         });
-        gates.Add(new Hashtable { ["Name"]="Git diff check", ["FilePath"]="git", ["Arguments"]=new[] {"diff","--check"} });
-        WriteNew(path, new Hashtable {
-            ["Name"]=new DirectoryInfo(repo).Name, ["RepositoryPath"]=repo, ["ReviewBase"]="Auto",
-            ["LogRoot"]=Path.Combine(home, "runs"), ["HostGates"]=gates.ToArray(),
-            ["ReviewerInstructions"]="", ["CleanPassesRequired"]=2, ["MaxReviewCycles"]=12,
-            ["MaxFixAttempts"]=2, ["CriticStartAfterReviews"]=5, ["LessonsLearnedCommitThreshold"]=6,
-            ["ReviewAfterLessonsLearnedCommit"]=false, ["InactivityTimeoutMinutes"]=30, ["AutoCommit"]=true,
-            ["TargetedTestRepositoryChanges"]=new Hashtable { ["Mode"]="Fail" }, ["CommitMessagePrefix"]="Review-Loop",
-            ["RoleOverrides"]=new Hashtable()
+        gates.Add(new Hashtable { ["Name"] = "Git diff check", ["FilePath"] = "git", ["Arguments"] = new[] { "diff", "--check" } });
+        WriteNew(path, new Hashtable
+        {
+            ["Name"] = new DirectoryInfo(repo).Name,
+            ["RepositoryPath"] = repo,
+            ["ReviewBase"] = "Auto",
+            ["LogRoot"] = Path.Combine(home, "runs"),
+            ["HostGates"] = gates.ToArray(),
+            ["ReviewerInstructions"] = "",
+            ["CleanPassesRequired"] = 2,
+            ["MaxReviewCycles"] = 12,
+            ["MaxFixAttempts"] = 2,
+            ["CriticStartAfterReviews"] = 5,
+            ["LessonsLearnedCommitThreshold"] = 6,
+            ["ReviewAfterLessonsLearnedCommit"] = false,
+            ["InactivityTimeoutMinutes"] = 30,
+            ["AutoCommit"] = true,
+            ["TargetedTestRepositoryChanges"] = new Hashtable { ["Mode"] = "Fail" },
+            ["CommitMessagePrefix"] = "Review-Loop",
+            ["RoleOverrides"] = new Hashtable()
         });
         return path;
     }

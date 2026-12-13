@@ -97,7 +97,8 @@ public sealed class ProfilesTests : IDisposable
         var config = Load();
         Dictionary<string, string[]> catalog = new()
         {
-            ["gpt-6.2-sol"] = ["medium", "high"], ["gpt-6.1-sol"] = ["medium", "high"],
+            ["gpt-6.2-sol"] = ["medium", "high"],
+            ["gpt-6.1-sol"] = ["medium", "high"],
             ["gpt-6-luna"] = ["low", "medium"]
         };
         var selection = config.SelectTier("Auto");

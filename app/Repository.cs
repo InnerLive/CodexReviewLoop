@@ -45,7 +45,7 @@ internal sealed partial class Repository
         return result;
     }
 
-    public string Git(params string[] args) => Query(args).Stdout.TrimEnd('\n','\r');
+    public string Git(params string[] args) => Query(args).Stdout.TrimEnd('\n', '\r');
 
     void Write(params string[] args)
     {
@@ -85,7 +85,8 @@ internal sealed partial class Repository
             catch (IOException e) when ((e.HResult & 0xffff) is 32 or 33 or 11 or 35) { return "held"; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
-            or System.ComponentModel.Win32Exception or InvalidDataException or ArgumentException) { }
+            or System.ComponentModel.Win32Exception or InvalidDataException or ArgumentException)
+        { }
         return "unknown";
     }
 
@@ -236,10 +237,16 @@ internal sealed partial class Repository
         if (head != Head || headRef != HeadRef()) throw new IOException("HEAD changed while capturing repository evidence.");
         return new JsonObject
         {
-            ["Head"] = head, ["Branch"] = branch, ["HeadRef"] = headRef,
-            ["Refs"] = JsonSerializer.SerializeToNode(refs), ["RefsFingerprint"] = RefHash(refs),
-            ["IndexFingerprint"] = index, ["Fingerprint"] = fingerprint, ["WorktreeFingerprint"] = fingerprint,
-            ["Paths"] = JsonSerializer.SerializeToNode(paths), ["Files"] = files
+            ["Head"] = head,
+            ["Branch"] = branch,
+            ["HeadRef"] = headRef,
+            ["Refs"] = JsonSerializer.SerializeToNode(refs),
+            ["RefsFingerprint"] = RefHash(refs),
+            ["IndexFingerprint"] = index,
+            ["Fingerprint"] = fingerprint,
+            ["WorktreeFingerprint"] = fingerprint,
+            ["Paths"] = JsonSerializer.SerializeToNode(paths),
+            ["Files"] = files
         };
     }
 

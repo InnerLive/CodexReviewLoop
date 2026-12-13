@@ -73,9 +73,18 @@ internal static class Program
             if (args[0] == "status")
                 Console.WriteLine(JsonSerializer.Serialize(new { Error = reason }));
             else if (args.Contains("--json"))
-                Console.WriteLine(JsonSerializer.Serialize(new { Status = "failed", ExitCode = code, Reason = reason,
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    Status = "failed",
+                    ExitCode = code,
+                    Reason = reason,
                     NextSteps = new[] { "Check the selected repository, profile and reviewloop --help." },
-                    RunRoot = "", StatePath = "", LedgerPath = "", ReviewCycles = 0, CleanPasses = 0 }));
+                    RunRoot = "",
+                    StatePath = "",
+                    LedgerPath = "",
+                    ReviewCycles = 0,
+                    CleanPasses = 0
+                }));
             else Console.Error.WriteLine(reason);
             return code;
         }
@@ -111,11 +120,19 @@ internal static class Program
             var key = args[i];
             var name = key switch
             {
-                "--repo" => "RepoPath", "--config" => "ConfigPath", "--new" => "NewRun",
-                "--review-base" => "ReviewBase", "--task-context" => "TaskContext",
-                "--reviewer-instructions" => "ReviewerInstructions", "--codex-path" => "CodexPath",
-                "--speed" => "Speed", "--model-tier" => "ModelTier", "--output-mode" => "OutputMode",
-                "--heartbeat-seconds" => "HeartbeatSeconds", "--color-mode" => "ColorMode", "--json" => "Json",
+                "--repo" => "RepoPath",
+                "--config" => "ConfigPath",
+                "--new" => "NewRun",
+                "--review-base" => "ReviewBase",
+                "--task-context" => "TaskContext",
+                "--reviewer-instructions" => "ReviewerInstructions",
+                "--codex-path" => "CodexPath",
+                "--speed" => "Speed",
+                "--model-tier" => "ModelTier",
+                "--output-mode" => "OutputMode",
+                "--heartbeat-seconds" => "HeartbeatSeconds",
+                "--color-mode" => "ColorMode",
+                "--json" => "Json",
                 "--requalify-external-ref-change" => "RequalifyExternalRefChange",
                 "--requalification-dry-run" => "RequalificationDryRun",
                 _ => throw new ArgumentException($"Unknown option {key}.")

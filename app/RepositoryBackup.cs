@@ -33,14 +33,18 @@ internal sealed partial class Repository
         }
         var manifest = new JsonObject
         {
-            ["SchemaVersion"] = "1.0", ["RepoPath"] = Root, ["Snapshot"] = baseline,
+            ["SchemaVersion"] = "1.0",
+            ["RepoPath"] = Root,
+            ["Snapshot"] = baseline,
             ["IndexSha256"] = FileHash(savedIndex)
         };
         var file = Path.Combine(root, "manifest.json");
         Checkpoint.Write(file, manifest, replace: false);
         var backup = new JsonObject
         {
-            ["Manifest"] = file, ["Hash"] = FileHash(file), ["Snapshot"] = baseline.DeepClone()
+            ["Manifest"] = file,
+            ["Hash"] = FileHash(file),
+            ["Snapshot"] = baseline.DeepClone()
         };
         ValidateBackup(backup);
         AssertUnchanged(baseline);
