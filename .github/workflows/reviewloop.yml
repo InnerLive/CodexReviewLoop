@@ -13,7 +13,7 @@ jobs:
   package:
     name: ${{ matrix.rid }} / ${{ matrix.check }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +45,22 @@ jobs:
           REVIEWLOOP_TEST_PACKAGE: ${{ runner.temp }}/package/reviewloop${{ runner.os == 'Windows' && '.exe' || '' }}
           REVIEWLOOP_TEST_FAKE: ${{ runner.temp }}/fake/FakeCodex${{ runner.os == 'Windows' && '.exe' || '' }}
           REVIEWLOOP_BROWSER: ${{ (matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64' || matrix.rid == 'win-x64') && '1' || '0' }}
-        run: dotnet test tests/dotnet -c Release
+        run: |
+          dotnet build tests/dotnet -c Release
+          # Keep process environment changes isolated. The third partition
+          # automatically picks up new classes.
+          suite=tests/dotnet/bin/Release/net10.0/ReviewLoop.Tests.dll
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName~OperatorIntegration|FullyQualifiedName~BoundaryTests' &
+          operators=$!
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName~RecoveryTests|FullyQualifiedName~RetrospectiveTests|FullyQualifiedName~RestartTests' &
+          recovery=$!
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName!~OperatorIntegration&FullyQualifiedName!~BoundaryTests&FullyQualifiedName!~RecoveryTests&FullyQualifiedName!~RetrospectiveTests&FullyQualifiedName!~RestartTests' &
+          remaining=$!
+          status=0
+          for pid in "$operators" "$recovery" "$remaining"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       - name: Test native musl package offline in Alpine
         if: matrix.check == 'alpine'
         shell: bash
