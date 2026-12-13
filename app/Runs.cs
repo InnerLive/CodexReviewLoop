@@ -45,7 +45,8 @@ internal static class Runs
     {
         var directory = Canonical(path);
         var root = Canonical(repo);
-        if (directory == root || directory.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        if (directory == root || directory.StartsWith(prefix, StringComparison.Ordinal))
             throw new InvalidDataException("ReviewLoop storage and the operator mailbox must be outside the reviewed worktree.");
     }
 
@@ -156,7 +157,7 @@ public sealed class RunSession : IDisposable
         Runs.RequireExternal(Runs.Home, repo);
         Runs.RequireExternal(Runs.Index, repo);
         foreach (var run in Runs.List())
-            if (!string.IsNullOrEmpty(run.PauseId) && Runs.Same(run.Repo, repo) && run.Branch == branch
+            if (!string.IsNullOrEmpty(run.PauseId) && Runs.Canonical(run.Repo) == Runs.Canonical(repo) && run.Branch == branch
                 && (string.IsNullOrEmpty(path) || Runs.Id(path) != run.Id))
                 throw new InvalidOperationException($"Run {run.Id} is on user pause. Release it explicitly first.");
         if (ExpectedId != null && (string.IsNullOrEmpty(path) || Runs.Id(path) != ExpectedId))
@@ -168,8 +169,11 @@ public sealed class RunSession : IDisposable
         {
             var ids = state["Operator"]!["Pause"]!["RequestIds"]!.AsArray().Select(i => i!.ToString()).ToHashSet();
             var reached = state["Operator"]!["Requests"]!.AsArray().Where(r => ids.Contains(r!["Id"]!.ToString())).ToArray();
-            if (ids.Count == 0 || reached.Length != ids.Count || reached.Any(r => r!["Status"]?.ToString() != "reached")
-                || reached.Any(r => (bool?)r!["UserPause"] == true) != Guid.TryParseExact(actual, "D", out _))
+            if (ids.Count == 0 || reached.Length != ids.Count ||
+                reached.Any(r => r!["Status"]?.ToString() != "reached" || r["Kind"]?.ToString() != "pause" ||
+                    r["Sender"]?.ToString() is not ("cli" or "dashboard" or "agent") ||
+                    (bool?)r["UserPause"] != (r["Sender"]?.ToString() != "agent")) ||
+                reached.Any(r => (bool?)r!["UserPause"] == true) != Guid.TryParseExact(actual, "D", out _))
                 throw new InvalidDataException("Inconsistent pause ownership in checkpoint.");
         }
         if ((actual ?? "") != (Release ?? ""))

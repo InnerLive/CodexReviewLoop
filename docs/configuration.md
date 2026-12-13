@@ -368,5 +368,7 @@ the `Fixer` configuration when `Fixer` is absent. Old `Verifier` and
 veto, and tie-break entries. The periodic advisory `Critic` is an active role.
 
 The execution fingerprint includes the program, prompts, schemas, effective
-review inputs and fixed profile settings. Resume rejects an incompatible
-checkpoint. The live settings described above are excluded.
+review inputs and fixed profile settings. The live settings described above
+are excluded. Resume rejects an incompatible run identity. When the execution
+context changes, the loop rechecks affected evidence before a commit.
+Apply a saved role result with its original settings before changing context.
