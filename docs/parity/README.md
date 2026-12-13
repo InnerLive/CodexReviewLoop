@@ -44,10 +44,22 @@ pwsh -NoProfile -File tests/Compare-Engines.ps1 -ReferenceRoot REFERENCE -Execut
 pwsh -NoProfile -File tests/Test-Supervision.ps1 -Executable EXE -Browser
 ```
 
-The browser check additionally needs Node, Playwright and Edge. The comparator
-checks clean, ordinary repair, failed/resumed and retained-candidate scenarios
+The browser check additionally needs Node, Playwright and Edge on Windows
+or Playwright Chromium on macOS and Linux. The comparator checks automatic
+parent selection with an ambiguous review, clean completion, ordinary repair,
+failed/resumed and retained-candidate scenarios
 with deliberate negative controls. Run tests on immutable sources. Changing
 files while a fixture is paused invalidates its execution fingerprint.
+
+For a Windows browser and a WSL server, run
+`node tests/wsl-dashboard.cjs app/out/linux-x64/reviewloop Ubuntu` on Windows
+with the actual Linux executable and distribution name. This checks the
+private launcher, authentication and empty dashboard across the OS boundary.
+
+The optional `pwsh -NoProfile -File tests/Test-LiveTransport.ps1 -Live`
+uses the local authenticated Codex CLI and consumes model quota. It checks
+a native review and a structured exec/resume pair against synthetic text
+in a temporary repository. CI never invokes it.
 
 ### Review status
 
@@ -57,13 +69,14 @@ commit policy, preserving literal Git paths, detecting untracked files hidden
 by user preferences, guarding fresh starts during user pauses, validating
 requalification before profile creation and redacting quoted secrets.
 
-Windows x64 has local package and browser evidence. See the PR checks for
-each native target and the Alpine startup probes. The matrix follows the
+The [build matrix](../../.github/workflows/reviewloop.yml) runs package and
+supervision fixtures on Windows, macOS, Linux and Alpine for x64 and ARM64.
+It exercises a separate browser session after a dashboard restart on
+Windows x64, Linux x64 and macOS ARM64. See the PR checks for results.
+The targets follow the
 [Codex launcher targets](https://github.com/openai/codex/blob/main/codex-cli/bin/codex.js#L15-L58).
-Alpine help does not verify a full musl workflow. WSL browser handoff,
-Android environments, browser behavior outside Windows and live authenticated
-model behavior remain unverified. No production loop, release or merge is
-part of these tests.
+Android environments remain unverified. The live transport check does not
+assess model quality. No production loop, release or merge is part of these tests.
 
 Follow the source and test references at the pinned revision. These describe expected outcomes, not successful test executions. The four original suites declare 180 main, 149 reliability, 28 architecture and 89 operator cases. Six additional cases cover the working agreements installer.
 

@@ -94,7 +94,13 @@ Add-Content -LiteralPath (Join-Path $PSScriptRoot '../checks.log') -Value $args[
 '@ | Set-Content -LiteralPath (Join-Path $repo 'check.ps1')
     Invoke-FixtureGit $repo add -- README.txt check.ps1
     Invoke-FixtureGit $repo commit -qm 'Initial fixture'
-    Invoke-FixtureGit $repo switch -qc feature
+    $reviewBase = 'main'
+    if ($Scenario -eq 'ambiguous') {
+        $reviewBase = 'Auto'
+        Invoke-FixtureGit $repo switch -qc parent
+        Invoke-FixtureGit $repo commit --allow-empty -qm 'Parent work'
+        Invoke-FixtureGit $repo switch -qc feature parent
+    } else { Invoke-FixtureGit $repo switch -qc feature }
     Set-Content -LiteralPath (Join-Path $repo 'README.txt') -Value 'candidate' -NoNewline
     Invoke-FixtureGit $repo commit -qam 'Change contract'
 
@@ -104,7 +110,7 @@ Add-Content -LiteralPath (Join-Path $PSScriptRoot '../checks.log') -Value $args[
     @"
 @{
     Name = 'Comparison'
-    ReviewBase = 'main'
+    ReviewBase = '$reviewBase'
     ReviewerInstructions = 'fixture-guidance'
     LogRoot = '$logRoot'
     CleanPassesRequired = $cleanPasses
@@ -120,6 +126,10 @@ Add-Content -LiteralPath (Join-Path $PSScriptRoot '../checks.log') -Value $args[
 
     $clean = @{ result = 'No findings.' }
     $plans = switch ($Scenario) {
+        ambiguous {
+            @{ result = 'The patch appears internally consistent with its surrounding implementation.' }
+            @{ result = '{"schemaVersion":"1.0","hasFindings":false}' }
+        }
         clean { $clean; $clean }
         failure { @{ result = 'Reviewer failed to output a response.' }; $clean }
         default {
@@ -163,6 +173,7 @@ function Invoke-ComparisonCase([string]$Scenario, [string]$Engine) {
             '--json','--heartbeat-seconds','0','--model-tier','Balanced')
     }
     $expected = switch ($Scenario) {
+        ambiguous { 'completed:0:1:1' }
         clean    { 'completed:0:2:2' }
         repair   { 'completed:0:2:1' }
         failure  { 'failed:2:1:0'; 'completed:0:1:1' }
@@ -189,6 +200,11 @@ function Invoke-ComparisonCase([string]$Scenario, [string]$Engine) {
         if ($dirty) { Assert-Equivalent "$label retained files" @(' M README.txt','?? added.txt') $status }
         elseif ($status.Count) { throw "$label left unexpected changes: $status" }
         $calls = @(Get-RoleTrace $env:CODEX_REVIEW_LOOP_FAKE_LOG)
+        if ($Scenario -eq 'ambiguous') {
+            Assert-Equivalent "$label sequence" 'exec,review,exec,resume' ($calls.Kind -join ',')
+            Assert-Equivalent "$label parent" 'parent' $calls[1].Base
+            Assert-Equivalent "$label helper" 'review-classification-v1.schema.json' $calls[2].Schema
+        }
         $checks = Join-Path $directory 'checks.log'
         $snapshot = [ordered]@{
             CLI = @($result.Status, $exitCode, $result.ReviewCycles, $result.CleanPasses)
@@ -231,7 +247,7 @@ try {
     $env:GIT_CONFIG_GLOBAL = 'NUL'
     $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2025-01-01T00:00:00Z'
 
-    foreach ($scenario in 'failure','clean','repair','retained') {
+    foreach ($scenario in 'ambiguous','failure','clean','repair','retained') {
         $baseline = @(Invoke-ComparisonCase $scenario reference)
         if (-not $ReferenceOnly) {
             $candidate = @(Invoke-ComparisonCase $scenario candidate)

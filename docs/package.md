@@ -15,9 +15,13 @@ PATH. Runtime identifiers in the [build matrix](../.github/workflows/reviewloop.
 include win, osx, linux and linux-musl variants. See the [verification record](parity/README.md)
 before relying on a particular target.
 
+On Alpine ARM64 install `gcompat` for the native PowerShell library. On Linux
+the dashboard reads process start ticks and boot ID from the usual procfs mount.
+
 The executable hosts a single instance of the review module per run in the
-PowerShell SDK. C# handles cycle decisions, pause selection, TOML conversion,
-process discovery, supervision and the web server. The module still owns role
+PowerShell SDK. C# handles Git execution, automatic base selection, native
+review classification, cycle decisions, pause selection, TOML conversion,
+process discovery, supervision and the web server. The module owns role
 orchestration, Codex transport, Git transactions, recovery and atomic JSON
 checkpoints. The browser has no direct model or repository write interface.
 
@@ -102,6 +106,11 @@ Use `ui --no-browser` to open the printed file manually. A second session needs
 a new launch. Keep the file private. Closing the browser does not cancel work.
 The list covers the current local user and data directory. A missing process
 observation never grants permission to take over the worktree.
+
+For a worker in WSL, start `reviewloop ui --no-browser` inside the same
+distribution. Convert the printed launcher path using `wslpath -w 'PATH'`
+and open that file in Windows. This requires WSL localhost forwarding.
+Windows and WSL have separate default data directories.
 
 In the browser select the repository and branch, then open a section for
 assignment, findings, role outputs, tracked diff, tests, interventions or
