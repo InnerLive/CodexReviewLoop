@@ -11,18 +11,12 @@
   <ItemGroup>
     <Compile Include="../src/*.cs" />
     <InternalsVisibleTo Include="ReviewLoop.Tests" />
-    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.11" />
+    <PackageReference Include="JsonSchema.Net" Version="7.4.0" />
     <PackageReference Include="Tomlyn" Version="2.11.2" />
     <EmbeddedResource Include="www/*" />
-    <Content Include="../src/*.ps1" Link="src/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../prompts/*.md" Link="prompts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../schemas/*.json" Link="schemas/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../skills/**/SKILL.md" Link="skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../docs/*.md" Link="docs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../*.ps*1;../install*.sh" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="PublishMuslArm64PowerShell" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'linux-musl-arm64'">
-    <!-- Replace the incompatible glibc asset shipped by the SDK. -->
-    <Exec Command="docker build --platform linux/arm64 -f ../build/AlpineArm64.Dockerfile --target native --output &quot;type=local,dest=$(PublishDir).&quot; ../build" />
-  </Target>
 </Project>

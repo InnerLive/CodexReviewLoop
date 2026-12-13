@@ -31,16 +31,20 @@ if (args[0] == "app-server")
     }
     while (Console.ReadLine() is {} line)
     {
+        if (Env("PROBE_BLOCKED") == "true") Thread.Sleep(15000);
         var request = JsonNode.Parse(line)!;
         if (request["id"] == null) continue;
         var models = (Env("MODELS") ?? "fake,gpt-6.2-sol,gpt-6.2-astra,gpt-6.1-sol,gpt-6-luna").Split(',');
+        var offset = int.Parse(request["params"]?["cursor"]?.ToString() ?? "0");
+        var limit = (int?)request["params"]?["limit"] ?? models.Length;
         object response = request["method"]!.ToString() switch
         {
             "initialize" => new {userAgent="fake-codex"},
             "account/read" => new {account=new {type="chatgpt",planType=Env("PLAN") ?? "plus"}},
-            "account/rateLimits/read" => new {rateLimits=(object?)null},
-            "model/list" => new {data=models.Select(model => new {model, supportedReasoningEfforts =
-                new[]{"low","medium","high","xhigh","max"}.Select(reasoningEffort=>new {reasoningEffort})}), nextCursor=(string?)null},
+            "account/rateLimits/read" => new {rateLimits=JsonNode.Parse(Env("LIMITS") ?? "null")},
+            "model/list" => new {data=models.Skip(offset).Take(limit).Select(model => new {model, supportedReasoningEfforts =
+                new[]{"low","medium","high","xhigh","max"}.Select(reasoningEffort=>new {reasoningEffort})}),
+                nextCursor=offset + limit < models.Length ? (offset + limit).ToString() : null},
             _ => throw new InvalidDataException("Unexpected probe request")
         };
         Emit(new {id=request["id"],result=response});
