@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+$script:ReviewLoopHost = Get-Variable -Name ReviewLoopSession -Scope Global -ValueOnly -ErrorAction SilentlyContinue
 
 function New-ReviewLoopFailureException {
     param(
@@ -275,7 +276,7 @@ function Assert-ReviewLoopConfigRepository {
         [Parameter(Mandatory = $true)][string]$RepoPath
     )
 
-    $config = Import-PowerShellDataFile -LiteralPath $ConfigPath
+    $config = Read-ReviewLoopProfile $ConfigPath
     if (-not $config.ContainsKey("RepositoryPath") -or
         [string]::IsNullOrWhiteSpace([string]$config.RepositoryPath)) {
         return
@@ -312,7 +313,7 @@ function Find-ReviewLoopProfileByRepository {
     $matches = [System.Collections.Generic.List[string]]::new()
     foreach ($profile in @(Get-ChildItem -LiteralPath $ProfilesRoot -Filter "*.psd1" -File)) {
         try {
-            $config = Import-PowerShellDataFile -LiteralPath $profile.FullName
+            $config = Read-ReviewLoopProfile $profile.FullName
         }
         catch {
             Write-ReviewLoopStatus `
@@ -811,6 +812,14 @@ function Resolve-ReviewLoopConfigPath {
     return New-ReviewLoopProfile -RepoPath $repo -Path $profilePath
 }
 
+function Read-ReviewLoopProfile {
+    param([string]$Path)
+    if ([IO.Path]::GetExtension($Path) -eq '.toml') {
+        return [ReviewLoop.Profiles]::Read($Path)
+    }
+    return Import-PowerShellDataFile -LiteralPath $Path
+}
+
 function Import-ReviewLoopConfig {
     param(
         [Parameter(Mandatory = $true)][string]$ConfigPath,
@@ -823,7 +832,7 @@ function Import-ReviewLoopConfig {
             -ConfigPath $absolute `
             -RepoPath (Get-ReviewLoopRepositoryRoot -RepoPath $RepoPath)
     }
-    $config = Import-PowerShellDataFile -LiteralPath $absolute
+    $config = Read-ReviewLoopProfile $absolute
     $required = @("Name", "ReviewBase", "LogRoot", "HostGates")
     foreach ($name in $required) {
         if (-not $config.ContainsKey($name)) {
@@ -870,7 +879,11 @@ function Import-ReviewLoopConfig {
         [System.IO.Path]::GetFullPath($configuredLogRoot)
     }
     else {
-        [System.IO.Path]::GetFullPath((Join-Path $script:ModuleRoot $configuredLogRoot))
+        $relativeRoot = if ($absolute.EndsWith('.toml')) { Split-Path -Parent $absolute } else { $script:ModuleRoot }
+        [System.IO.Path]::GetFullPath((Join-Path $relativeRoot $configuredLogRoot))
+    }
+    if ($absolute.EndsWith('.toml', [StringComparison]::OrdinalIgnoreCase)) {
+        $config.LogRoot = Join-Path $config.LogRoot 'reviewloop-vNext'
     }
 
     return $config
@@ -1100,7 +1113,7 @@ function Get-ReviewLoopExecutionProfileText {
         [AllowEmptyString()][string]$TaskContext = ""
     )
 
-    $profile = Import-PowerShellDataFile -LiteralPath (
+    $profile = Read-ReviewLoopProfile (
         Resolve-ReviewLoopPath -Path $ConfigPath -MustExist)
     $effectiveReviewerInstructions = if ($PSBoundParameters.ContainsKey("ReviewerInstructions")) {
         $ReviewerInstructions
@@ -1291,8 +1304,9 @@ function Update-ReviewLoopLiveConfig {
     $lastError = $null
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
-            $latest = Import-ReviewLoopConfig -ConfigPath ([string]$Config.__ConfigPath)
-            Assert-ReviewLoopConfigValues -Config $latest
+            $candidate = Import-ReviewLoopConfig -ConfigPath ([string]$Config.__ConfigPath)
+            Assert-ReviewLoopConfigValues -Config $candidate
+            $latest = $candidate
             break
         }
         catch {
@@ -1306,7 +1320,7 @@ function Update-ReviewLoopLiveConfig {
         throw (New-ReviewLoopFailureException `
             -Message "The active profile could not be reloaded: $($lastError.Exception.Message)" `
             -NextSteps @(
-                "Correct the active profile and keep it unchanged until it is a valid PowerShell data file."
+                "Correct the active profile and keep it unchanged until it is valid."
                 "Run the same command again to resume from the last safe checkpoint."
             ))
     }
@@ -1364,6 +1378,9 @@ function Get-ReviewLoopExecutionFingerprint {
         $absolute = Resolve-ReviewLoopPath -Path $file -MustExist
         $relative = [System.IO.Path]::GetRelativePath($script:ModuleRoot, $absolute).Replace("\", "/")
         "$relative`n$(Get-ReviewLoopSha256 ([System.IO.File]::ReadAllText($absolute)))"
+    }
+    if ('ReviewLoop.Profiles' -as [type]) {
+        $records = @($records) + [ReviewLoop.Profiles].Assembly.ManifestModule.ModuleVersionId.ToString()
     }
     $profilePath = Resolve-ReviewLoopPath -Path $ConfigPath -MustExist
     $profileRelative = [System.IO.Path]::GetRelativePath(
@@ -1529,6 +1546,9 @@ function Invoke-ReviewLoopGitProcess {
         $startInfo.RedirectStandardInput = $true
         $startInfo.RedirectStandardOutput = $true
         $startInfo.RedirectStandardError = $true
+        $startInfo.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+        $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $startInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
         foreach ($argument in $Arguments) {
             [void]$startInfo.ArgumentList.Add([string]$argument)
         }

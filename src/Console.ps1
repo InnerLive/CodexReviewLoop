@@ -117,6 +117,7 @@ public static class CodexReviewLoopAwakeGuard
 }
 
 function Start-ReviewLoopAwakeGuard {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
     try {
         $active = [CodexReviewLoopAwakeGuard]::Start()
         if (-not $active) {

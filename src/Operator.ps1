@@ -30,7 +30,8 @@ function Get-ReviewLoopOperatorCanonicalPath {
         }
         $ancestor = $ancestor.Parent
     }
-    return $absolute.TrimEnd('\', '/').ToLowerInvariant()
+    if ($IsWindows) { return $absolute.TrimEnd('\', '/').ToLowerInvariant() }
+    return $absolute.TrimEnd('/')
 }
 
 function Get-ReviewLoopOperatorIdentity {
@@ -50,6 +51,7 @@ function Get-ReviewLoopOperatorMailbox {
     $identity = Get-ReviewLoopOperatorIdentity $State
     $key = Get-ReviewLoopSha256 (ConvertTo-ReviewLoopJsonCompact $identity)
     $root = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    if ($env:REVIEWLOOP_HOME -and ('ReviewLoop.Profiles' -as [type])) { $root = $env:REVIEWLOOP_HOME }
     $path = Get-ReviewLoopOperatorCanonicalPath (Join-Path $root "CodexReviewLoop\operator\$key")
     $repo = [string]$identity.RepoPath
     if ((Test-ReviewLoopSamePath -Left $path -Right $repo) -or
@@ -90,7 +92,8 @@ function Send-ReviewLoopOperatorMessage {
         [Parameter(Mandatory, ParameterSetName = 'Critic')][switch]$RequestCritic,
         [Parameter(Mandatory, Position = 2)][string]$Message,
         [Parameter(Position = 3)][string]$Id = ([guid]::NewGuid().ToString('D')),
-        [Parameter(ParameterSetName = 'Message')][switch]$RequireDelivery
+        [Parameter(ParameterSetName = 'Message')][switch]$RequireDelivery,
+        [Parameter(ParameterSetName = 'Pause')][switch]$UserPause
     )
     $guid = [guid]::Empty
     if (-not [guid]::TryParse($Id, [ref]$guid)) { throw 'Message ID must be a GUID.' }
@@ -128,6 +131,7 @@ function Send-ReviewLoopOperatorMessage {
         $request = [pscustomobject][ordered]@{
             Version = 2; Kind = 'pause'; Id = $Id; Run = $identity
             Message = $Message; PauseAt = $PauseAt
+            UserPause = [bool]$UserPause
         }
     }
     elseif ($ReassessArchitect) {
@@ -238,6 +242,7 @@ function Import-ReviewLoopOperatorMessages {
         if (-not $reason -and $request.Version -eq 2) {
             $State.Operator.Requests += [pscustomobject]@{
                 Id = $id; Kind = 'pause'; Message = $request.Message; PauseAt = $request.PauseAt
+                UserPause = [bool](Get-ReviewLoopObjectProperty $request -Name UserPause -Default $false)
                 Target = $request.Target; Status = 'pending'; Missed = $false; Reached = ''; Stage = ''
                 RequireDelivery = $false; Deliveries = @(); Rejection = ''
             }
@@ -401,6 +406,7 @@ function Invoke-ReviewLoopPauseBoundary {
     }
     $State.Operator.Pause = [pscustomobject]@{
         RequestIds = @($due | ForEach-Object Id); At = $reached; Stage = [string]$State.Stage
+        UserPauseId = if (@($due | Where-Object { Get-ReviewLoopObjectProperty $_ -Name UserPause -Default $false }).Count) { [guid]::NewGuid().ToString('D') } else { '' }
         Snapshot = $snapshot; Backup = $backup
     }
     $State.Status = 'paused'; $State.ExitCode = 5

@@ -613,6 +613,9 @@ function Write-ReviewLoopState {
     Test-ReviewLoopState -State $State | Out-Null
     $State.UpdatedAt = [DateTimeOffset]::UtcNow.ToString("O")
     Write-ReviewLoopAtomicJson -Path $Path -Value $State
+    if ($null -ne $script:ReviewLoopHost) {
+        $script:ReviewLoopHost.Observe($Path)
+    }
     return $State
 }
 

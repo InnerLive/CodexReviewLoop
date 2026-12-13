@@ -33,3 +33,8 @@ Thumbs.db
 *.key
 *.pem
 *.pfx
+app/bin/
+app/obj/
+app/out/
+.codex-review-loop.toml
+.codex/review-loop.toml

@@ -8,7 +8,12 @@ function Resolve-CodexCliExecutable {
     # The Windows Store may expose a codex.exe alias that cannot be started
     # directly. The npm PowerShell launcher is the reliable Windows-native
     # process boundary and runs in its own pwsh process.
-    $command = Get-Command "codex.ps1" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $IsWindows) {
+        return (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    }
+    $command = if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) {
+        Get-Command "codex.ps1" -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
     if ($null -eq $command) {
         $command = Get-Command "codex.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
     }
@@ -148,7 +153,7 @@ function New-CodexProcessStartInfo {
 
     $extension = [System.IO.Path]::GetExtension($CodexExecutable)
     if ($extension -ieq ".ps1") {
-        $pwsh = (Get-Command "pwsh.exe" -ErrorAction Stop | Select-Object -First 1).Source
+        $pwsh = (Get-Command $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }) -ErrorAction Stop | Select-Object -First 1).Source
         $info = [System.Diagnostics.ProcessStartInfo]::new()
         $info.FileName = $pwsh
         foreach ($prefix in @("-nop", "-noni", "-ep", "Bypass", "-f", (ConvertTo-ReviewLoopProcessPath -Path $CodexExecutable -WorkingDirectory $WorkingDirectory))) {

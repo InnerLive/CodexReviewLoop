@@ -1,0 +1,136 @@
+using System.Collections;
+using System.Text;
+using System.Text.Json;
+
+namespace ReviewLoop;
+
+internal static class Program
+{
+    const string Help = """
+        reviewloop · unattended branch review via the authenticated Codex CLI
+
+        run [--repo PATH] [--config FILE.toml] [--new] [--review-base REF]
+            [--task-context TEXT] [--reviewer-instructions TEXT] [--codex-path PATH]
+            [--speed standard|fast] [--model-tier Auto|Economy|Balanced|Quality]
+            [--output-mode compact|balanced|detailed] [--heartbeat-seconds N]
+            [--color-mode Host|Ansi|Always|Auto|Never] [--json]
+            [--requalify-external-ref-change FILE] [--requalification-dry-run]
+        migrate OLD.psd1 NEW.toml [--from-root ORIGINAL_TOOL_DIRECTORY]
+        list | status ID [--since CURSOR]
+        message ID Reviewer,Architect,Fixer TEXT [--required] [--id GUID]
+        reassess ID TEXT [--id GUID] | critic ID TEXT [--id GUID]
+        pause ID AfterRole|AfterRound|BeforeCommit|BeforeCompletion TEXT [--user] [--id GUID]
+        resume ID | release ID PAUSE-ID
+        ui | install
+
+        ReviewLoop uses unattended full access. Only use trusted repositories and profiles.
+        A user pause requires explicit permission for that specific release.
+        """;
+
+    public static int Main(string[] args)
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        try
+        {
+            if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
+            {
+                Console.WriteLine(Help);
+                return 0;
+            }
+            switch (args)
+            {
+                case ["run", .. var options]: return Run(options);
+                case ["release", var id, var pause]:
+                    return Run(Runs.Resume(id, Guid.Parse(pause).ToString()), id, pause);
+                case ["resume", var id]: return Run(Runs.Resume(id, null), id);
+                case ["list"]: Console.WriteLine(JsonSerializer.Serialize(Runs.List(), Runs.Json)); break;
+                case ["migrate", var source, var dest]:
+                    using (var engine = new Engine()) Profiles.Import(engine, source, dest, null);
+                    break;
+                case ["migrate", var source, var dest, "--from-root", var root]:
+                    using (var engine = new Engine()) Profiles.Import(engine, source, dest, root);
+                    break;
+                case ["status", var id]:
+                    using (var engine = new Engine()) Console.WriteLine(engine.Status(Runs.Get(id)).ToJsonString());
+                    break;
+                case ["status", var id, "--since", var since]:
+                    using (var engine = new Engine()) Console.WriteLine(engine.Status(Runs.Get(id), since).ToJsonString());
+                    break;
+                case ["message" or "pause" or "critic" or "reassess", ..]: Send(args); break;
+                default: throw new ArgumentException("Unknown command or invalid arguments. See reviewloop --help.");
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            string reason = ex.Message;
+            if (args.Contains("--json"))
+                Console.WriteLine(JsonSerializer.Serialize(new { Status = "failed", ExitCode = 1, Reason = reason }));
+            else Console.Error.WriteLine(reason);
+            return 1;
+        }
+    }
+
+    static void Send(string[] args)
+    {
+        int position = 2;
+        string? target = args[0] is "message" or "pause" ? args[position++] : null;
+        string text = args[position++];
+        string? request = null;
+        bool required = false, user = false;
+        while (position < args.Length)
+        {
+            switch (args[position++])
+            {
+                case "--id": request = args[position++]; break;
+                case "--required" when args[0] == "message": required = true; break;
+                case "--user" when args[0] == "pause": user = true; break;
+                default: throw new ArgumentException("Unsupported intervention option.");
+            }
+        }
+        using var engine = new Engine();
+        Console.WriteLine(engine.Publish(Runs.Get(args[1]), new(args[0], text, target, required, request), user));
+    }
+
+    static int Run(string[] args, string? id = null, string? pause = null)
+    {
+        var parameters = new Hashtable();
+        List<string> resume = [];
+        for (int i = 0; i < args.Length; i++)
+        {
+            var key = args[i];
+            var name = key switch
+            {
+                "--repo" => "RepoPath", "--config" => "ConfigPath", "--new" => "NewRun",
+                "--review-base" => "ReviewBase", "--task-context" => "TaskContext",
+                "--reviewer-instructions" => "ReviewerInstructions", "--codex-path" => "CodexPath",
+                "--speed" => "Speed", "--model-tier" => "ModelTier", "--output-mode" => "OutputMode",
+                "--heartbeat-seconds" => "HeartbeatSeconds", "--color-mode" => "ColorMode", "--json" => "Json",
+                "--requalify-external-ref-change" => "RequalifyExternalRefChange",
+                "--requalification-dry-run" => "RequalificationDryRun",
+                _ => throw new ArgumentException($"Unknown option {key}.")
+            };
+            bool flag = name is "NewRun" or "Json" or "RequalificationDryRun";
+            if (!flag && i + 1 == args.Length) throw new ArgumentException($"Missing value for {key}.");
+            object value = flag ? true : args[++i];
+            if (name is "ConfigPath" or "CodexPath") value = Path.GetFullPath((string)value);
+            parameters.Add(name, value);
+            if (name is "RepoPath" or "ConfigPath" or "NewRun" or "TaskContext" or "RequalifyExternalRefChange"
+                or "RequalificationDryRun" or "Speed" or "ModelTier") continue;
+            resume.Add(key);
+            if (!flag) resume.Add((string)value);
+        }
+        bool json = parameters.ContainsKey("Json");
+        var session = new RunSession { ExpectedId = id, Release = pause, Monitor = !json };
+        using var engine = new Engine(session, !json);
+        var repo = engine.Root((string?)parameters["RepoPath"] ?? ".");
+        var config = Profiles.Resolve(engine, repo, (string?)parameters["ConfigPath"],
+            id != null || parameters.ContainsKey("RequalifyExternalRefChange"));
+        parameters["RepoPath"] = repo;
+        parameters["ConfigPath"] = config;
+        session.Arguments = ["--repo", repo, "--config", config, .. resume];
+        var result = engine.Call("Invoke-CodexReviewLoop", parameters);
+        if (json) Console.WriteLine(result.ToJsonString());
+        return (int)result["ExitCode"]!;
+    }
+}

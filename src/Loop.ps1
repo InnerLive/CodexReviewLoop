@@ -4911,6 +4911,9 @@ function Invoke-ReviewLoopCore {
         }
     }
 
+    if ($null -ne $script:ReviewLoopHost) {
+        $script:ReviewLoopHost.CheckResume($statePath)
+    }
     $effectiveReviewBase = if ($null -ne $state) {
         [string]$state.ReviewBase
     }
@@ -5036,6 +5039,9 @@ function Invoke-ReviewLoopCore {
             -Speed $Speed `
             -RunRoot $paths.RunRoot
         $state.TaskContext = $TaskContext
+        if ($null -ne $script:ReviewLoopHost) {
+            $script:ReviewLoopHost.Register($statePath)
+        }
         Write-ReviewLoopState -Path $statePath -State $state | Out-Null
     }
     else {
@@ -5047,6 +5053,9 @@ function Invoke-ReviewLoopCore {
             -HostOutputEnabled (-not $Json) `
             -TranscriptPath $terminalPath
         if ($state.Status -eq 'paused') { Assert-ReviewLoopPausedRepository $state }
+        if ($null -ne $script:ReviewLoopHost) {
+            $script:ReviewLoopHost.Register($statePath)
+        }
         Resume-ReviewLoopHostGateRecovery `
             -Config $config -State $state -StatePath $statePath `
             -RepoPath $repo | Out-Null

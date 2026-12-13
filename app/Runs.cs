@@ -1,0 +1,140 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace ReviewLoop;
+
+// Registration is only a discovery hint. All decisions use the checkpoint
+// under the repository lease. The browser never supplies a filesystem path.
+internal record Registration(string Path, string[] Arguments, int Pid, long Started);
+internal record Run(string Id, string Root, string Repo, string Branch, string Status, string Stage,
+    int Cycle, int Clean, string? PauseId, bool ProcessAlive, string Updated);
+
+internal static class Runs
+{
+    internal static readonly string Home = Path.GetFullPath(Environment.GetEnvironmentVariable("REVIEWLOOP_HOME")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReviewLoop"));
+    internal static readonly string Index = Path.Combine(Home, "index");
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static string Id(string path) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+        OperatingSystem.IsWindows() ? Path.GetFullPath(path).ToUpperInvariant() : Path.GetFullPath(path))))[..24];
+
+    internal static bool Same(string a, string b) => Path.GetFullPath(a).Equals(Path.GetFullPath(b),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    internal static JsonNode Read(string path)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return JsonNode.Parse(stream, documentOptions: new() { MaxDepth = 100 })!;
+    }
+
+    internal static Registration Load(string id)
+    {
+        if (id.Length != 24 || !id.All(char.IsAsciiHexDigit)) throw new ArgumentException("Invalid run ID.");
+        var entry = Read(Path.Combine(Index, id + ".json")).Deserialize<Registration>()!;
+        if (Id(entry.Path) != id) throw new InvalidDataException("Mismatched registration.");
+        return entry;
+    }
+
+    internal static Run Get(string id)
+    {
+        var entry = Load(id);
+        var state = Read(entry.Path);
+        var root = Path.GetDirectoryName(entry.Path)!;
+        if (!Same(root, state["RunRoot"]!.ToString()) || Path.GetFileName(root) != state["RunId"]!.ToString())
+            throw new InvalidDataException("Mismatched run identity.");
+        bool live = false;
+        try
+        {
+            using var process = Process.GetProcessById(entry.Pid);
+            live = !process.HasExited && process.StartTime.ToUniversalTime().Ticks == entry.Started;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        var status = state["Status"]!.ToString();
+        return new(id, root, state["RepoPath"]!.ToString(), state["Branch"]!.ToString(),
+            status, state["Stage"]!.ToString(), (int)state["ReviewCycle"]!, (int)state["CleanPasses"]!,
+            status == "paused" ? state["Operator"]?["Pause"]?["UserPauseId"]?.ToString() : null,
+            live, state["UpdatedAt"]!.ToString());
+    }
+
+    internal static IEnumerable<Run> List()
+    {
+        if (!Directory.Exists(Index)) yield break;
+        foreach (var file in Directory.EnumerateFiles(Index, "*.json"))
+        {
+            Run run;
+            try { run = Get(Path.GetFileNameWithoutExtension(file)); }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException)
+            {
+                Console.Error.WriteLine($"Unavailable run: {Path.GetFileNameWithoutExtension(file)}");
+                continue;
+            }
+            if (run.Status is "running" or "paused" or "limit_reached" || run.ProcessAlive) yield return run;
+        }
+    }
+
+    internal static string[] Resume(string id, string? pause)
+    {
+        var current = Get(id);
+        if (current.ProcessAlive || current.Status is not ("paused" or "limit_reached"))
+            throw new InvalidOperationException("The selected process has not exited at a safe halt.");
+        if (!string.Equals(current.PauseId ?? "", pause ?? "", StringComparison.Ordinal))
+            throw new InvalidOperationException("The release does not match the current pause.");
+        return Load(id).Arguments;
+    }
+}
+
+public sealed class RunSession
+{
+    internal string[] Arguments { get; set; } = [];
+    internal string? ExpectedId { get; init; }
+    internal string? Release { get; init; }
+    internal bool Monitor { get; init; }
+    string? registered;
+    readonly HashSet<string> reported = [];
+
+    // Called after run selection, inside the original repository lock.
+    public void CheckResume(string path)
+    {
+        if (ExpectedId != null && (string.IsNullOrEmpty(path) || Runs.Id(path) != ExpectedId))
+            throw new InvalidOperationException("Selected run changed. Refresh the run list.");
+        if (string.IsNullOrEmpty(path)) return;
+        var state = Runs.Read(path);
+        string? actual = state["Status"]?.ToString() == "paused" ? state["Operator"]?["Pause"]?["UserPauseId"]?.ToString() : null;
+        if ((actual ?? "") != (Release ?? ""))
+            throw new InvalidOperationException("User pause requires explicit release of the current pause ID.");
+    }
+
+    public void Register(string path)
+    {
+        using var process = Process.GetCurrentProcess();
+        var entry = new Registration(path, Arguments, process.Id, process.StartTime.ToUniversalTime().Ticks);
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(Runs.Index);
+        else Directory.CreateDirectory(Runs.Index, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var target = Path.Combine(Runs.Index, Runs.Id(path) + ".json");
+        var tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(entry));
+            File.Move(tmp, target, true);
+        }
+        finally { File.Delete(tmp); }
+        registered = path;
+        if (Monitor) Console.WriteLine($"Run: {Runs.Id(path)}");
+    }
+
+    public void Observe(string path)
+    {
+        if (registered != path || !Monitor) return;
+        var requests = Runs.Read(path)["Operator"]?["Requests"]?.AsArray();
+        if (requests is null) return;
+        foreach (var r in requests)
+        {
+            var summary = $"{r!["Id"]} {r["Kind"]} {r["Status"] ?? r["Deliveries"]}";
+            if (reported.Add(summary)) Console.WriteLine($"Operator: {summary}");
+        }
+    }
+}
