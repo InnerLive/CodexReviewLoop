@@ -120,9 +120,10 @@ internal sealed class Engine : IDisposable
         return Call("Get-ReviewLoopOperatorStatus", options);
     }
 
-    internal JsonNode Publish(Run run, Intervention input, bool user)
+    internal JsonNode Publish(Run run, Intervention input, bool user, bool dashboard = false)
     {
         var options = new Hashtable { ["RunRoot"] = run.Root, ["Message"] = input.Message };
+        options["Sender"] = dashboard ? "dashboard" : user ? "cli" : "agent";
         if (input.RequestId != null) options["Id"] = Guid.Parse(input.RequestId).ToString();
         switch (input.Action)
         {

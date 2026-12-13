@@ -161,7 +161,7 @@ public sealed class RunSession : IDisposable
                     foreach (var request in status["Requests"]!.AsArray())
                     {
                         if (request!["Source"]?.ToString() == "mailbox" && seen.Add(request["Id"]!.ToString()))
-                            Console.WriteLine($"Operator: {request["Id"]} {request["Kind"]} {request["Status"]} {Safe.Text(request["Message"]?.ToString() ?? "")}");
+                            Console.WriteLine($"Operator: {request["Id"]} {request["Sender"]} {request["Kind"]} {request["Status"]} {Safe.Text(request["Message"]?.ToString() ?? "")}");
                     }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Management.Automation.RuntimeException) { }
@@ -185,7 +185,7 @@ public sealed class RunSession : IDisposable
         if (requests is null) return;
         foreach (var r in requests)
         {
-            var summary = $"{r!["Id"]} {r["Kind"]} {r["Status"]?.ToString() ?? r["Deliveries"]?.ToJsonString()}";
+            var summary = $"{r!["Id"]} {r["Sender"]} {r["Kind"]} {r["Status"]?.ToString() ?? r["Deliveries"]?.ToJsonString()}";
             if (reported.Add(summary)) Console.WriteLine($"Operator: {summary} {Safe.Text(r["Message"]?.ToString() ?? "").ReplaceLineEndings(" ")}");
         }
     }

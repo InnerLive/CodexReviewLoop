@@ -189,7 +189,7 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
     }
     if ($Browser) {
         if ($output -notmatch 'Operator: .*published.*REVIEWER_OBSERVATION' -or
-            $output -notmatch 'Operator: .*Inspect the accepted patch') {
+            $output -notmatch 'Operator: .*dashboard pause reached.*Inspect the accepted patch') {
             throw 'The supervising agent did not see publication and the browser intervention in normal output.'
         }
     } else { $halt = $output | ConvertFrom-Json }

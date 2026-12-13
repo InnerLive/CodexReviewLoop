@@ -93,7 +93,8 @@ function Send-ReviewLoopOperatorMessage {
         [Parameter(Mandatory, Position = 2)][string]$Message,
         [Parameter(Position = 3)][string]$Id = ([guid]::NewGuid().ToString('D')),
         [Parameter(ParameterSetName = 'Message')][switch]$RequireDelivery,
-        [Parameter(ParameterSetName = 'Pause')][switch]$UserPause
+        [Parameter(ParameterSetName = 'Pause')][switch]$UserPause,
+        [ValidateSet('dashboard','cli','agent')][string]$Sender
     )
     $guid = [guid]::Empty
     if (-not [guid]::TryParse($Id, [ref]$guid)) { throw 'Message ID must be a GUID.' }
@@ -146,6 +147,7 @@ function Send-ReviewLoopOperatorMessage {
             Message = $Message
         }
     }
+    if ($Sender) { $request | Add-Member Sender $Sender }
     Invoke-ReviewLoopOperatorLock $state {
         param($mailbox)
         $current = Read-ReviewLoopState $statePath
@@ -195,6 +197,9 @@ function Read-ReviewLoopOperatorRequest {
             throw 'invalid message ID'
         }
         if ($request.Version -notin @(1,2,3,4)) { throw 'unknown request version' }
+        if ($request.PSObject.Properties['Sender'] -and $request.Sender -cnotin @('dashboard','cli','agent')) {
+            throw 'invalid request'
+        }
         if ((ConvertTo-ReviewLoopJsonCompact $request.Run) -cne $Identity) { throw 'run identity mismatch' }
         if ($request.Version -eq 2) {
             if ($request.Kind -cne 'pause' -or $request.PauseAt -cnotin @('AfterRole','AfterRound','BeforeCommit','BeforeCompletion') -or
@@ -206,7 +211,7 @@ function Read-ReviewLoopOperatorRequest {
         elseif ($request.Version -eq 4) {
             if ($request.Kind -cne 'critic_request' -or $request.Message -isnot [string] -or
                 [string]::IsNullOrWhiteSpace($request.Message) -or $request.Message.Length -gt 4000 -or
-                @($request.PSObject.Properties.Name | Where-Object { $_ -cnotin @('Version','Kind','Id','Run','Message') }).Count -gt 0) {
+                @($request.PSObject.Properties.Name | Where-Object { $_ -cnotin @('Version','Kind','Id','Run','Message','Sender') }).Count -gt 0) {
                 throw 'invalid request'
             }
         }
@@ -237,11 +242,12 @@ function Import-ReviewLoopOperatorMessages {
         $read = Read-ReviewLoopOperatorRequest -File $file -Identity $identity
         $request = $read.Request
         $reason = $read.Rejection
+        $sender = if (!$reason) { Get-ReviewLoopObjectProperty $request -Name Sender -Default 'cli' } else { 'unknown' }
         # Ordinary message sets stay sealed; control requests remain observable.
         if (-not $reason -and $request.Version -eq 1 -and ($PausesOnly -or $null -ne $State.Operator.Boundary)) { continue }
         if (-not $reason -and $request.Version -eq 2) {
             $State.Operator.Requests += [pscustomobject]@{
-                Id = $id; Kind = 'pause'; Message = $request.Message; PauseAt = $request.PauseAt
+                Id = $id; Sender = $sender; Kind = 'pause'; Message = $request.Message; PauseAt = $request.PauseAt
                 UserPause = [bool](Get-ReviewLoopObjectProperty $request -Name UserPause -Default $false)
                 Target = $request.Target; Status = 'pending'; Missed = $false; Reached = ''; Stage = ''
                 RequireDelivery = $false; Deliveries = @(); Rejection = ''
@@ -250,7 +256,7 @@ function Import-ReviewLoopOperatorMessages {
         }
         if (-not $reason -and $request.Version -eq 4) {
             $State.Operator.Requests += [pscustomobject]@{
-                Id = $id; Kind = 'critic_request'; Message = $request.Message
+                Id = $id; Sender = $sender; Kind = 'critic_request'; Message = $request.Message
                 Status = 'pending'; CallId = ''; RequireDelivery = $false
                 Deliveries = @(); Rejection = ''
             }
@@ -264,7 +270,7 @@ function Import-ReviewLoopOperatorMessages {
             }
         }
         $State.Operator.Requests += [pscustomobject]@{
-            Id = $id; Message = if ($reason) { '' } else { $request.Message }
+            Id = $id; Sender = $sender; Message = if ($reason) { '' } else { $request.Message }
             Kind = if (-not $reason -and $request.Version -eq 3) { 'architect_reassessment' } else { 'message' }
             RequireDelivery = -not $reason -and $request.RequireDelivery
             Deliveries = $deliveries; Rejection = $reason

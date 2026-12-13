@@ -107,7 +107,7 @@ internal static class Dashboard
                 return Results.Accepted();
             }
             using var engine = new Engine();
-            return Results.Ok(new { requestId = engine.Publish(run, command, true) });
+            return Results.Ok(new { requestId = engine.Publish(run, command, true, dashboard: true) });
         });
         await app.StartAsync();
         address = app.Urls.Single();

@@ -189,6 +189,7 @@ function Get-ReviewLoopOperatorStatus {
         elseif (-not $pending.Count) { continue }
         $summary = [ordered]@{ Id = $request.Id; Kind = $kind; Source = 'checkpoint'; Status = 'pending'
             Message = Get-ReviewLoopOperatorStatusReason $request.Message }
+        if ($request.PSObject.Properties['Sender']) { $summary.Sender = $request.Sender }
         if ($kind -eq 'pause') { $summary.PauseAt = $request.PauseAt }
         if ($pending.Count) {
             $summary.To = @($request.Deliveries | ForEach-Object Role)
@@ -210,7 +211,7 @@ function Get-ReviewLoopOperatorStatus {
                 $request = $read.Request
                 $summary.Kind = if ($request.Version -eq 1) { 'message' } else { $request.Kind }
                 $summary.Message = Get-ReviewLoopOperatorStatusReason $request.Message
-                foreach ($field in @('To','RequireDelivery','PauseAt')) {
+                foreach ($field in @('To','RequireDelivery','PauseAt','Sender','UserPause')) {
                     $value = Get-ReviewLoopObjectProperty $request -Name $field
                     if ($null -ne $value) {
                         if ($field -eq 'To') { $summary[$field] = @($value) }
