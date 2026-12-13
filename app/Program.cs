@@ -27,7 +27,7 @@ internal static class Program
         A user pause requires explicit permission for that specific release.
         """;
 
-    public static int Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         try
@@ -39,6 +39,8 @@ internal static class Program
             }
             switch (args)
             {
+                case ["ui"]: await Dashboard.Serve(true); break;
+                case ["ui", "--no-browser"]: await Dashboard.Serve(false); break;
                 case ["run", .. var options]: return Run(options);
                 case ["release", var id, var pause]:
                     return Run(Runs.Resume(id, Guid.Parse(pause).ToString()), id, pause);
@@ -63,7 +65,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            string reason = ex.Message;
+            string reason = Safe.Text(ex.Message);
             if (args.Contains("--json"))
                 Console.WriteLine(JsonSerializer.Serialize(new { Status = "failed", ExitCode = 1, Reason = reason }));
             else Console.Error.WriteLine(reason);

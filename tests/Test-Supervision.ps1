@@ -1,6 +1,6 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable)
+param([Parameter(Mandatory)][string]$Executable, [switch]$Browser)
 
 # Black-box approval test. All intervention, resume and observation go through the public CLI.
 $ErrorActionPreference = 'Stop'
@@ -140,7 +140,12 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
         Invoke-FixtureCommand @('message',$id,'Reviewer','REVIEWER_OBSERVATION') | Out-Null
         Invoke-FixtureCommand @('reassess',$id,'ARCHITECT_OBSERVATION') | Out-Null
         Invoke-FixtureCommand @('critic',$id,'CRITIC_OBSERVATION') | Out-Null
-        Invoke-FixtureCommand @('pause',$id,'BeforeCommit','Inspect the accepted patch','--user') | Out-Null
+        if ($Browser) {
+            node (Join-Path $PSScriptRoot 'dashboard.cjs') $Executable (Join-Path $fixture 'home')
+            if ($LASTEXITCODE) { throw 'Browser supervision failed.' }
+        } else {
+            Invoke-FixtureCommand @('pause',$id,'BeforeCommit','Inspect the accepted patch','--user') | Out-Null
+        }
         $live = Invoke-FixtureCommand @('status',$id) | ConvertFrom-Json
         if ($live.Observed.RepositoryLease -ne 'held' -or $live.Requests.Count -ne 4) {
             throw 'Live status did not show all four interventions under the active lease.'

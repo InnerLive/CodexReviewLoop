@@ -697,6 +697,11 @@ function Invoke-ConfiguredCodexRole {
     }
     $developerInstructions = Get-ReviewLoopRoleInstructions -Role $Role -Config $Config `
         -RepoPath $RepoPath -State $State -Critic $critic -OperatorMessages $operatorMessages
+    if ($null -ne $script:ReviewLoopHost) {
+        $stem = Get-ReviewLoopRoleArtifactStem -CallId $CallId -Role $Role
+        $inputText = ConvertTo-ReviewLoopRedactedText ($developerInstructions + "`n`n" + $effectivePrompt)
+        Write-ReviewLoopUtf8File -Path (Join-Path $LogRoot "$stem.instructions.txt") -Content $inputText
+    }
     if ($Mode -eq 'Review') {
         $arguments.DeveloperInstructions = $developerInstructions
     }

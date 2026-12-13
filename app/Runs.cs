@@ -133,8 +133,8 @@ public sealed class RunSession
         if (requests is null) return;
         foreach (var r in requests)
         {
-            var summary = $"{r!["Id"]} {r["Kind"]} {r["Status"] ?? r["Deliveries"]}";
-            if (reported.Add(summary)) Console.WriteLine($"Operator: {summary}");
+            var summary = $"{r!["Id"]} {r["Kind"]} {r["Status"]?.ToString() ?? r["Deliveries"]?.ToJsonString()}";
+            if (reported.Add(summary)) Console.WriteLine($"Operator: {summary} {Safe.Text(r["Message"]?.ToString() ?? "").ReplaceLineEndings(" ")}");
         }
     }
 }
