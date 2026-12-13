@@ -19,6 +19,8 @@ public class WorkflowTests
     {
         using var f=new Fixture();
         f.Configure(passes:scenario=="clean"?2:1,max:scenario=="retained"?1:4);
+        if(scenario=="ambiguous")
+            File.AppendAllText(f.Profile,"\n[RoleOverrides.ReviewClassifier]\nModel='gpt-6.1-sol'\nThinking='low'\n");
         var bad=new {result="Reviewer failed to output a response."};
         var ambiguous=new {result="The patch appears internally consistent with its surrounding implementation."};
         var classify=new {result="""{"schemaVersion":"1.0","hasFindings":false}"""};
@@ -88,6 +90,7 @@ public class WorkflowTests
         if(scenario=="ambiguous")
         {
             Assert.EndsWith("review-classification-v1.schema.json",calls[2].Text("schemaPath"));
+            Assert.Contains("gpt-6.1-sol",calls[2].Strings("arguments"));
             Assert.Contains(ambiguous.result,calls[2].Text("prompt"));
             Assert.DoesNotContain("Meet the repository contract.",calls[2].Text("prompt"));
         }

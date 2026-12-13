@@ -21,6 +21,8 @@ internal static class Checkpoint
     internal static JsonObject Pick(this JsonNode node,params string[] keys) =>
         new(keys.Where(k=>node[k]!=null).Select(k=>KeyValuePair.Create(k,node[k]?.DeepClone())));
     internal static string Stamp => DateTimeOffset.UtcNow.ToString("O");
+    internal static DateTimeOffset ReadStamp(string timestamp) =>
+        DateTimeOffset.Parse(timestamp, System.Globalization.CultureInfo.InvariantCulture);
     internal static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     internal static readonly JsonSerializerOptions Options = new(){MaxDepth=100};
     internal static JsonNode Node(object value) => JsonSerializer.SerializeToNode(value,Options)!;

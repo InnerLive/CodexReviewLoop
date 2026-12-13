@@ -271,7 +271,7 @@ internal sealed class Operator(JsonObject state)
         var root=state.Text("RunRoot");
         var path=Path.Combine(root,"terminal.log");
         var hasLog=File.Exists(path);
-        var time=hasLog?File.GetLastWriteTimeUtc(path):DateTimeOffset.Parse(state.Text("UpdatedAt")).UtcDateTime;
+        var time=hasLog?File.GetLastWriteTimeUtc(path):Checkpoint.ReadStamp(state.Text("UpdatedAt")).UtcDateTime;
         var result=Node(new {Saved=saved,Requests=pending,Observed=new {At=Stamp,
             LastActivity=new {At=time,AgeSeconds=Math.Max(0,(DateTime.UtcNow-time).TotalSeconds),Source=hasLog?"terminal.log LastWriteTimeUtc":"checkpoint UpdatedAt"}}}).AsObject();
         var lease=Repository.LeaseStatus(state.Text("RepoPath"),distinguishMissing:true);

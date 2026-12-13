@@ -110,7 +110,7 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
         {
             if(path=="" || state.Text("Status")!="completed" || branch!=repo.Branch ||
                 !Runs.Same(Path.GetDirectoryName(Path.GetDirectoryName(interrupted)!)!,parent) ||
-                DateTimeOffset.Parse(state.Text("CreatedAt"))<=DateTimeOffset.Parse(Runs.Read(interrupted).Text("CreatedAt")))
+                ReadStamp(state.Text("CreatedAt"))<=ReadStamp(Runs.Read(interrupted).Text("CreatedAt")))
                 throw new InvalidDataException("Resume the interrupted analysis with its original profile.");
             interrupted=null;
         }
@@ -199,7 +199,7 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
         if(fresh)
         {
             settings=config.InitializeModels(selection,probe.Plan,probe.Catalog);
-            var id=DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+"-"+Guid.NewGuid().ToString("N")[..8];
+            var id=DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")[..8];
             var root=Path.Combine(parent,id);
             path=Path.Combine(root,"run-v1.json");
             var snapshot=repo.Snapshot();
