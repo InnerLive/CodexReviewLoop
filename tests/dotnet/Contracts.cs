@@ -6,6 +6,19 @@ namespace ReviewLoop.Tests;
 public class Contracts
 {
     [Theory]
+    [InlineData("  ", "invalid")]
+    [InlineData(" Review canceled.\n", "invalid")]
+    [InlineData("Review interrupted.", "invalid")]
+    [InlineData("Reviewer failed to output a response.", "invalid")]
+    [InlineData("No issues.\n- [P2] Validate the new key.", "finding")]
+    [InlineData("This should be fixed.", "finding")]
+    [InlineData("KEINE PROBLEME gefunden", "clean")]
+    [InlineData("I did not identify a discrete actionable correctness issue.", "clean")]
+    [InlineData("Possible concern in the new code.", "ambiguous")]
+    public void ClassifyReviewerOutput(string text, string expected) =>
+        Assert.Equal(expected, NativeReview.Classify(text).Classification);
+
+    [Theory]
     [InlineData("reviewing", 1, false, false, false, NextStep.Review)]
     [InlineData("initialized", 1, false, false, false, NextStep.LimitReached)]
     [InlineData("clean_review", 1, true, true, false, NextStep.ProcessWork)]

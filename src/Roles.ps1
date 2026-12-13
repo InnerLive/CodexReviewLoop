@@ -923,69 +923,7 @@ function Get-ReviewLoopRepositoryContext {
 
 function Get-ReviewLoopLocalReviewClassification {
     param([AllowEmptyString()][string]$ReviewText)
-
-    if ([string]::IsNullOrWhiteSpace($ReviewText)) {
-        return [pscustomobject]@{
-            Classification = "invalid"
-            Reason = "The native Reviewer returned an empty result."
-        }
-    }
-
-    $trimmed = $ReviewText.Trim()
-    if ($trimmed -in @(
-        "Reviewer failed to output a response.",
-        "Review interrupted.",
-        "Review cancelled.",
-        "Review canceled."
-    )) {
-        return [pscustomobject]@{
-            Classification = "invalid"
-            Reason = "The native Reviewer returned a technical failure result."
-        }
-    }
-
-    $findingPatterns = @(
-        "(?ims)^\s*(?:full review comments?|review comments?|review comment)\s*:\s*$.*?^\s*-\s*\[[A-Z]+\d+\]\s+",
-        "(?im)^\s*findings?\s*:\s*$",
-        "(?im)^\s*-\s*\[[A-Z]+\d+\]\s+",
-        "(?im)\bshould be fixed\b"
-    )
-    foreach ($pattern in $findingPatterns) {
-        if ($ReviewText -match $pattern) {
-            return [pscustomobject]@{
-                Classification = "finding"
-                Reason = "The native review contains a deterministic finding signal."
-            }
-        }
-    }
-
-    $cleanPatterns = @(
-        "(?im)^\s*(no findings|no issues|no problems|nothing to report)\b",
-        "(?im)^\s*keine\s+(funde|probleme|beanstandungen|regressionen)\b",
-        "(?im)\bno\s+(discrete,?\s+)?((newly\s+)?introduced\s+)?(actionable\s+)?((correctness|runtime|test-breaking)\s+)?(issues?|regressions?|defects?|bugs?|problems?)(\s+or\s+(blocking\s+)?(issues?|regressions?|defects?|bugs?|problems?))?\s+(were\s+)?(found|identified)\b",
-        "(?im)\bno actionable ((correctness|runtime|test-breaking)\s+)?(regressions|findings|issues)\b",
-        "(?im)\bi did not (identify|find)\s+(any|a)\s+(clear,?\s+)?(discrete,?\s+)?((newly\s+)?introduced\s+)?(actionable\s+)?((correctness|runtime|test-breaking)\s+or\s+)+((correctness|runtime|test-breaking)\s+)?(issues?|issue|regressions?|regression|defects?|defect|bugs?|bug|problems?|problem)\b",
-        "(?im)\bi did not (identify|find)\s+(any|a)\s+(clear,?\s+)?(discrete,?\s+)?((newly\s+)?introduced\s+)?(actionable\s+)?((correctness|runtime|test-breaking)\s+)?(issues?|issue|regressions?|regression|defects?|defect|bugs?|bug|problems?|problem)\b",
-        "(?im)\bi found no\b",
-        "(?im)\bno discrete,\s*actionable\b",
-        "(?im)\bwithout introducing a clear\s+(functional\s+)?(correctness\s+)?regression\b",
-        "(?im)\bdo(es)? not introduce a clear,?\s+actionable correctness issue\b",
-        "(?im)\bkeine diskreten,\s*umsetzbaren\b",
-        "(?im)\bkeine umsetzbaren (regressionen|funde|probleme)\b"
-    )
-    foreach ($pattern in $cleanPatterns) {
-        if ($ReviewText -match $pattern) {
-            return [pscustomobject]@{
-                Classification = "clean"
-                Reason = "The native review contains a deterministic clean signal."
-            }
-        }
-    }
-
-    return [pscustomobject]@{
-        Classification = "ambiguous"
-        Reason = "The native review contains no deterministic finding or clean signal."
-    }
+    return [ReviewLoop.NativeReview]::Classify($ReviewText)
 }
 
 function Invoke-ReviewLoopReview {
