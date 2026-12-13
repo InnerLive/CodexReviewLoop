@@ -1,9 +1,40 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 using Xunit;
 
 namespace ReviewLoop.Tests;
+
+public sealed class DashboardContracts
+{
+    [Fact]
+    public void TranslationsCoverTheSameMessagesAndPreserveFormatting()
+    {
+        static string[] Slots(string value) =>
+            Regex.Matches(value, @"\{\d+\}").Select(m => m.Value).Order().ToArray();
+        string[]? keys = null;
+        foreach (var language in new[] { "de", "es", "fr", "it", "pt" })
+        {
+            using var stream = typeof(Dashboard).Assembly.GetManifestResourceStream($"ReviewLoop.www.{language}.json");
+            Assert.NotNull(stream);
+            using var document = JsonDocument.Parse(stream, new() { AllowDuplicateProperties = false });
+            var catalog = document.RootElement;
+            var current = catalog.EnumerateObject().Select(p => p.Name).Order().ToArray();
+            keys ??= current;
+            Assert.Equal(keys, current);
+            foreach (var entry in catalog.EnumerateObject())
+            {
+                var value = entry.Value.GetString();
+                Assert.False(string.IsNullOrWhiteSpace(value), $"{language}: {entry.Name}");
+                Assert.Equal(Slots(entry.Name), Slots(value));
+            }
+            Assert.NotEqual(catalog.GetProperty("{0} changed file").GetString(),
+                catalog.GetProperty("{0} changed files").GetString());
+        }
+    }
+}
 
 internal static class BrowserTests
 {
@@ -54,7 +85,7 @@ internal static class BrowserTests
             launcher = ticket.File;
             using var driver = await Playwright.CreateAsync();
             await using var browser = await Open(driver);
-            var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1250, Height = 800 } });
+            var page = await browser.NewPageAsync(new() { Locale = release ? "fr-CA" : "en-US", ViewportSize = new() { Width = 1250, Height = 800 } });
             var errors = new ConcurrentQueue<string>();
             page.PageError += (_, error) => errors.Enqueue(error);
             page.SetDefaultTimeout(11000);
@@ -73,8 +104,21 @@ internal static class BrowserTests
             Assert.Equal(403, (await page.APIRequest.GetAsync(runs)).Status);
             var key = await page.EvaluateAsync<string>("sessionStorage.getItem('key')");
             var headers = new Dictionary<string, string> { ["X-ReviewLoop"] = key, ["Origin"] = ticket.Origin };
+            async Task Choose(string choice, string expected)
+            {
+                await page.Locator("#language").SelectOptionAsync(choice);
+                await page.Locator($"html[lang='{expected}'] #language:enabled").WaitForAsync();
+                Assert.Empty(await page.Locator("#language-error").InnerTextAsync());
+            }
             if (release)
             {
+                // A new server and French browser still use the user's saved choice.
+                Assert.Equal("de", await page.Locator("#language").InputValueAsync());
+                Assert.Contains("Freigeben", await page.Locator("#resume").InnerTextAsync());
+                await Choose("auto", "fr");
+                Assert.Equal("En pause", await page.Locator("#state").InnerTextAsync());
+                Assert.Contains("Reprendre", await page.Locator("#resume").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
+                await Choose("en", "en");
                 Assert.Equal(1, await page.Locator("#runs button").CountAsync());
                 await page.GetByText("Inspect the accepted patch").First.WaitForAsync();
                 Assert.Contains("Release", await page.Locator("#resume").InnerTextAsync());
@@ -91,6 +135,8 @@ internal static class BrowserTests
                     DataObject = new { action = "resume", message = "", target = (string?)null }
                 });
                 Assert.Equal(409, denied.Status);
+                Assert.Contains("stalePause", await denied.TextAsync());
+                await Choose("it", "it");
                 // Cancelling the confirmation must not start a worker.
                 var accept = false;
                 page.Dialog += (_, dialog) => _ = accept ? dialog.AcceptAsync() : dialog.DismissAsync();
@@ -100,6 +146,7 @@ internal static class BrowserTests
                 var accepted = await page.RunAndWaitForResponseAsync(() => page.Locator("#resume").ClickAsync(),
                     $"{ticket.Origin}/api/run/{id}/actions");
                 Assert.Equal(202, accepted.Status);
+                await Choose("en", "en");
                 await page.Locator("#empty").WaitForAsync(new() { Timeout = 65000 });
                 await page.Locator("#state").Filter(new() { HasText = "Completed" }).WaitForAsync();
                 Assert.True(await page.Locator("#control").IsHiddenAsync());
@@ -109,6 +156,15 @@ internal static class BrowserTests
             }
             else
             {
+                Assert.Equal("auto", await page.Locator("#language").InputValueAsync());
+                Assert.Equal(403, (await page.APIRequest.PostAsync(ticket.Origin + "/api/language",
+                    new() { DataObject = new { language = "de" } })).Status);
+                Assert.Equal(400, (await page.APIRequest.PostAsync(ticket.Origin + "/api/language",
+                    new() { Headers = headers, DataObject = new { language = "invalid" } })).Status);
+                Assert.Equal("de", await page.EvaluateAsync<string>("preferred(['de-CH'])"));
+                Assert.Equal("fr", await page.EvaluateAsync<string>("preferred(['nl-NL','fr-CA','en'])"));
+                Assert.Equal("pt", await page.EvaluateAsync<string>("preferred(['pt-BR'])"));
+                Assert.Equal("en", await page.EvaluateAsync<string>("preferred(['ja-JP'])"));
                 headers["Origin"] = "https://example.invalid";
                 Assert.Equal(403, (await page.APIRequest.GetAsync(runs, new() { Headers = headers })).Status);
                 var other = await browser.NewPageAsync();
@@ -128,6 +184,28 @@ internal static class BrowserTests
                 Assert.Equal("résumé repo", (await page.Locator("#title").InnerTextAsync()).Normalize());
                 Assert.Contains("Targeted regression test", await page.Locator(".checkpoint").InnerTextAsync());
                 Assert.Equal("1", await page.Locator(".finding strong").InnerTextAsync());
+                await Tab("Roles");
+                await page.Locator("#control").ClickAsync();
+                await page.Locator("#message").FillAsync("Keep this draft");
+                await page.Keyboard.PressAsync("Escape");
+                foreach (var (language, title) in new[] { ("de", "Rollen"), ("fr", "Rôles"), ("it", "Ruoli"),
+                    ("pt", "Funções"), ("es", "Roles"), ("en", "Roles") })
+                {
+                    await Choose(language, language);
+                    Assert.Equal(title, await page.Locator("#tabs [aria-pressed=true]").InnerTextAsync());
+                    Assert.Equal(id, await page.Locator("#runs [aria-current=true]").GetAttributeAsync("data-id"));
+                    await page.SetViewportSizeAsync(320, 844);
+                    Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"));
+                    await page.SetViewportSizeAsync(1250, 800);
+                }
+                await page.Locator("#control").ClickAsync();
+                Assert.Equal("Keep this draft", await page.Locator("#message").InputValueAsync());
+                await page.Locator("#message").FillAsync("");
+                await page.Keyboard.PressAsync("Escape");
+                await Tab("Overview");
+                await Choose("de", "de");
+                Assert.Equal("1 geänderte Datei", await page.EvaluateAsync<string>("t('{0} changed file', 1)"));
+                Assert.Equal("2 geänderte Dateien", await page.EvaluateAsync<string>("t('{0} changed files', 2)"));
                 foreach (var (mode, message) in new[] {
                     ("message", "REVIEWER_OBSERVATION"), ("reassess", "ARCHITECT_OBSERVATION"), ("critic", "CRITIC_OBSERVATION") })
                 {
@@ -140,13 +218,14 @@ internal static class BrowserTests
                     {
                         await page.Locator("input[value=Architect]").UncheckAsync();
                         await page.Locator("#send").ClickAsync();
-                        Assert.Contains("recipient", await page.Locator("#error").InnerTextAsync());
+                        Assert.Contains("Empfänger", await page.Locator("#error").InnerTextAsync());
                         await page.Locator("input[value=Reviewer]").CheckAsync();
                     }
                     await page.Locator("#send").ClickAsync();
                     await page.Locator("#dialog").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
                     await page.Locator("#panel").Filter(new() { HasText = message }).WaitForAsync();
                 }
+                await Choose("auto", "en");
                 await Capture("desktop");
                 await page.Locator("#guide").ClickAsync();
                 await page.Locator("#help").WaitForAsync();
@@ -178,6 +257,9 @@ internal static class BrowserTests
                 await page.Locator("#dialog").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
                 Assert.Contains("published", await page.Locator("#notice").InnerTextAsync());
                 await page.Locator("#attention").Filter(new() { HasText = "Pause requested" }).WaitForAsync();
+                Assert.True(await page.Locator("#pause").IsDisabledAsync());
+                await Choose("de", "de");
+                Assert.Contains("Pause angefordert", await page.Locator("#attention").InnerTextAsync());
                 Assert.True(await page.Locator("#pause").IsDisabledAsync());
             }
             Assert.Empty(errors);
@@ -241,7 +323,7 @@ public sealed class WslDashboardTests
             string launcher = Wsl("wslpath", "-w", ticket.File);
             using var driver = await Playwright.CreateAsync();
             await using var browser = await BrowserTests.Open(driver);
-            var page = await browser.NewPageAsync();
+            var page = await browser.NewPageAsync(new() { Locale = "en-US" });
             // Wait for WSL localhost forwarding without prematurely using the ticket.
             var clock = Stopwatch.StartNew();
             while (true)
