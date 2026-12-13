@@ -5,12 +5,45 @@ description: Explain, prepare, run, or resume CodexReviewLoop with shared task c
 
 # Review Loop
 
-Use `codex-review-loop.ps1` with PowerShell 7. Read `installation.json` beside
-this skill; use its `repositoryPath` as `$reviewLoopRoot`. Infer the target
+Read `installation.json` beside this skill. Use its `repositoryPath` as
+`$reviewLoopRoot` and its `executablePath`, when present, for every command. Infer the target
 repository from the conversation. Resolve paths and routine configuration yourself.
 
 Start or resume only when asked. The loop can edit and auto-commit; new runs
 require a clean dedicated branch. Preserve unrelated changes.
+
+## Installed .NET package
+
+When `executablePath` is set, invoke that exact binary. The command examples
+below for source checkouts describe the same operations. Use these spellings
+for the package and never invoke the source scripts or open an old checkpoint.
+
+```text
+reviewloop run --repo PATH --task-context TEXT
+reviewloop list
+reviewloop status ID [--since CURSOR]
+reviewloop message ID Reviewer,Fixer TEXT [--required] [--id GUID]
+reviewloop reassess ID TEXT
+reviewloop critic ID TEXT
+reviewloop pause ID AfterRole TEXT --agent
+reviewloop resume ID
+reviewloop release ID PAUSE-ID
+```
+
+Use the printed run ID. Monitor normal output including Operator events.
+Avoid JSON-only final output when supervising. A user pause is protected by
+default in both terminal and dashboard. Reserve `--agent` for a pause you
+initiate independently. Only the user or an agent expressly instructed in chat
+to release this specific pause may use `release`. Check the reason, run ID and
+current pause ID in status. A prior instruction to start or monitor a run,
+operator messages, gate results and elapsed time never grant that permission.
+Never use a fresh run or another profile to bypass a halt.
+
+Use `--reviewer-instructions`, `--model-tier`, `--speed`, `--new` and
+`--config` for the corresponding source options. Profiles use TOML. Convert an
+existing profile once with `reviewloop migrate OLD.psd1 NEW.toml`. See
+`docs/package.md` and `reviewloop --help` for package-specific details.
+For a source installation without executablePath, use PowerShell 7.
 
 ## Shared task and resume
 

@@ -69,9 +69,9 @@ function Get-ReviewLoopRunProfilePrefix {
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Branch
     )
 
-    $repositoryKey = (Get-ReviewLoopSha256 (
-        ConvertTo-ReviewLoopCanonicalText (Get-ReviewLoopRepositoryRoot -RepoPath $RepoPath)
-    )).Substring(0, 8)
+    $root = Get-ReviewLoopRepositoryRoot -RepoPath $RepoPath
+    if ($IsWindows) { $root = ConvertTo-ReviewLoopCanonicalText $root }
+    $repositoryKey = (Get-ReviewLoopSha256 $root).Substring(0, 8)
     return "$($Config.Name)-$repositoryKey-$(Get-ReviewLoopSafeBranchName -Branch $Branch)-"
 }
 
@@ -546,7 +546,7 @@ function Get-ReviewLoopReviewerRecoveryStatePath {
     $resolvedStatePath = [System.IO.Path]::GetFullPath($statePath)
     $logPrefix = $resolvedLogRoot + [System.IO.Path]::DirectorySeparatorChar
     if (-not $resolvedStatePath.StartsWith(
-            $logPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $logPrefix, $script:PathComparison)) {
         throw "Reviewer recovery checkpoint is outside the configured LogRoot."
     }
     if (-not (Test-Path -LiteralPath $resolvedStatePath -PathType Leaf)) {
@@ -1150,32 +1150,13 @@ function Invoke-ReviewLoopTargetedTests {
 function Get-ReviewLoopChangedPaths {
     param([Parameter(Mandatory = $true)][string]$RepoPath)
 
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--name-only', 'HEAD', '--')
-    $tracked = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git diff --name-only failed."
-    }
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--cached', '--name-only', 'HEAD', '--')
-    $staged = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git diff --cached --name-only failed."
-    }
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--name-only', '--')
-    $unstaged = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git diff --name-only for unstaged changes failed."
-    }
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'ls-files', '--others', '--exclude-standard')
-    $untracked = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git ls-files --others failed."
-    }
-    return @(
-        (@($tracked) + @($staged) + @($unstaged) + @($untracked)) |
-            ForEach-Object { ([string]$_).Trim().Replace("\", "/") } |
-            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-            Sort-Object -Unique
+    $paths = @(
+        Get-ReviewLoopGitPaths $RepoPath @('diff', '--name-only', '-z', '--no-renames', 'HEAD', '--')
+        Get-ReviewLoopGitPaths $RepoPath @('diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD', '--')
+        Get-ReviewLoopGitPaths $RepoPath @('diff', '--name-only', '-z', '--no-renames', '--')
+        Get-ReviewLoopGitPaths $RepoPath @('ls-files', '-z', '--others', '--exclude-standard')
     )
+    Get-ReviewLoopDistinctPaths $paths
 }
 
 function Resolve-ReviewLoopRepositoryRelativePath {
@@ -1192,7 +1173,7 @@ function Resolve-ReviewLoopRepositoryRelativePath {
         [System.IO.Path]::AltDirectorySeparatorChar)
     $full = [System.IO.Path]::GetFullPath((Join-Path $root $RelativePath))
     $prefix = $root + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not $full.StartsWith($prefix, $script:PathComparison)) {
         throw "Repository change path escapes the repository: $RelativePath"
     }
     return $full
@@ -1576,8 +1557,8 @@ function Get-ReviewLoopHostGateMutation {
 
     Assert-ReviewLoopHostGateRepositoryIdentity -RepoPath $RepoPath -Manifest $Manifest
     $currentPaths = @(Get-ReviewLoopChangedPaths -RepoPath $RepoPath)
-    $allPaths = @(@($Manifest.ChangedPaths) + $currentPaths | Sort-Object -Unique)
-    $baselineByPath = @{}
+    $allPaths = @(Get-ReviewLoopDistinctPaths (@($Manifest.ChangedPaths) + $currentPaths))
+    $baselineByPath = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($entry in @($Manifest.Entries)) {
         $baselineByPath[[string]$entry.Path] = $entry
     }
@@ -1618,8 +1599,7 @@ function Test-ReviewLoopHostGateMutationAllowed {
     if ([string]$Policy.Mode -ne "RestoreMatching") {
         return $false
     }
-    $options = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor
-        [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+    $options = $script:PathRegexOptions
     foreach ($path in $Paths) {
         $matched = $false
         foreach ($pattern in @($Policy.PathRegex)) {
@@ -1664,6 +1644,9 @@ TargetedTestRepositoryChanges = @{
     Mode = 'RestoreAll'
 }
 "@.Trim()
+        if ([IO.Path]::GetExtension($profilePath) -eq '.toml') {
+            $restoreBlock = 'TargetedTestRepositoryChanges = { Mode = "RestoreAll" }'
+        }
         return New-ReviewLoopFailureException `
             -Message "Targeted test '$($Gate.Name)' changed repository path(s); automatic restoration is disabled:`n$pathText" `
             -NextSteps @(
@@ -1701,6 +1684,11 @@ RepositoryChanges = @{
     Mode = 'RestoreAll'
 }
 "@.Trim()
+    if ([IO.Path]::GetExtension($profilePath) -eq '.toml') {
+        $list = ConvertTo-Json -InputObject $patterns.ToArray() -Compress
+        $matchingBlock = 'RepositoryChanges = { Mode = "RestoreMatching", PathRegex = ' + $list + ' }'
+        $allBlock = 'RepositoryChanges = { Mode = "RestoreAll" }'
+    }
     $pathText = @($Paths | ForEach-Object { "- $_" }) -join [Environment]::NewLine
     return New-ReviewLoopFailureException `
         -Message "Host gate '$($Gate.Name)' changed repository path(s) that are not authorized for automatic restoration:`n$pathText" `
@@ -1752,19 +1740,19 @@ function Restore-ReviewLoopHostGateBaseline {
         }
     }
     $currentPaths = @(Get-ReviewLoopChangedPaths -RepoPath $RepoPath)
-    $knownPaths = @(@($Manifest.ChangedPaths) + @($Recovery.ObservedPaths) | Sort-Object -Unique)
-    $restorePaths = @($MutationPaths | Sort-Object -Unique)
+    $knownPaths = @(Get-ReviewLoopDistinctPaths (@($Manifest.ChangedPaths) + @($Recovery.ObservedPaths)))
+    $restorePaths = @(Get-ReviewLoopDistinctPaths $MutationPaths)
     foreach ($path in $currentPaths) {
-        if ([string]$path -notin $knownPaths) {
+        if ([string]$path -cnotin $knownPaths) {
             throw "Unexpected path appeared during host-gate recovery: $path"
         }
     }
     if ([string]$Recovery.Phase -eq "restoring") {
-        $baselineByPath = @{}
+        $baselineByPath = [hashtable]::new([StringComparer]::Ordinal)
         foreach ($entry in @($Manifest.Entries)) {
             $baselineByPath[[string]$entry.Path] = $entry
         }
-        $observedByPath = @{}
+        $observedByPath = [hashtable]::new([StringComparer]::Ordinal)
         foreach ($entry in @($Recovery.ObservedEntries)) {
             $observedByPath[[string]$entry.Path] = $entry
         }
@@ -1834,7 +1822,7 @@ function Restore-ReviewLoopHostGateBaseline {
     }
 
     $trackedBaseline = @($Manifest.Entries | Where-Object {
-        [string]$_.Path -in $restorePaths -and
+        [string]$_.Path -cin $restorePaths -and
         [string]$_.FileType -in @("tracked_file", "tracked_deletion")
     })
     if ($trackedBaseline.Count -gt 0) {
@@ -1851,7 +1839,7 @@ function Restore-ReviewLoopHostGateBaseline {
         }
     }
     foreach ($entry in @($Manifest.Entries | Where-Object {
-        [string]$_.Path -in $restorePaths -and
+        [string]$_.Path -cin $restorePaths -and
         [string]$_.FileType -eq "untracked_file"
     })) {
         $saved = Assert-ReviewLoopPathWithoutReparsePoints `
@@ -1890,7 +1878,7 @@ function Clear-ReviewLoopHostGateRecovery {
     $runRoot = [System.IO.Path]::GetFullPath([string]$State.RunRoot).TrimEnd('\', '/')
     if ($artifactRoot.StartsWith(
         $runRoot + [System.IO.Path]::DirectorySeparatorChar,
-        [StringComparison]::OrdinalIgnoreCase) -and
+        $script:PathComparison) -and
         (Test-Path -LiteralPath $artifactRoot)) {
         Remove-Item -LiteralPath $artifactRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1954,7 +1942,7 @@ function Complete-ReviewLoopHostGateRecovery {
         Write-ReviewLoopState -Path $StatePath -State $State | Out-Null
     }
     $mutationPaths = [System.Collections.Generic.List[string]]::new()
-    $baselineByPath = @{}
+    $baselineByPath = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($entry in @($manifest.Entries)) {
         $baselineByPath[[string]$entry.Path] = $entry
     }
@@ -2183,7 +2171,7 @@ function Get-ReviewLoopBlockedArtifact {
             $resolvedParent = [System.IO.Path]::GetFullPath($artifactParent)
             if ($resolvedTemporary.StartsWith(
                 $resolvedParent + [System.IO.Path]::DirectorySeparatorChar,
-                [StringComparison]::OrdinalIgnoreCase)) {
+                $script:PathComparison)) {
                 Remove-Item -LiteralPath $resolvedTemporary -Recurse -Force
             }
         }
@@ -2226,11 +2214,11 @@ function Restore-ReviewLoopBlockedWorktree {
         throw "The preserved blocked fixer patch failed its integrity check; automatic cleanup was not attempted."
     }
 
-    $trackedByPath = @{}
+    $trackedByPath = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($entry in @($manifest.Tracked)) {
         $trackedByPath[[string]$entry.Path] = $entry
     }
-    $untrackedByPath = @{}
+    $untrackedByPath = [hashtable]::new([StringComparer]::Ordinal)
     $artifactUntrackedRoot = Join-Path $artifactRoot "untracked"
     foreach ($entry in @($manifest.Untracked)) {
         $path = [string]$entry.Path
@@ -2965,7 +2953,8 @@ function Complete-ReviewLoopPendingCommit {
                 -Message "Verified changes are staged and ready to commit, but AutoCommit is disabled." `
                 -NextSteps @(
                     "Commit the staged tree with the exact prepared message stored in '$StatePath' under PendingCommit.Message, then run the same command again."
-                    "Or set AutoCommit = `$true in the active profile and run the same command again so the loop creates the verified commit."
+                    $(if ($null -ne $script:ReviewLoopHost) { "Or set AutoCommit = true in the TOML profile and resume to create the verified commit." }
+                      else { "Or set AutoCommit = `$true in the active profile and run the same command again so the loop creates the verified commit." })
                 )
         }
         $commitObject = Invoke-ReviewLoopGitStep -Name "Commit object" -Arguments @(
@@ -3944,42 +3933,12 @@ function Get-ReviewLoopLessonsLearnedEligibility {
 
 function Get-ReviewLoopLessonsLearnedFinalCompletion {
     param([Parameter(Mandatory = $true)][object]$State)
-
-    if ([bool](Get-ReviewLoopObjectProperty -Object $State -Name CompletionRequalificationRequired -Default $false) -or
-        [string]$State.LessonsLearned.Status -ne "completed") {
-        return [pscustomobject]@{
-            CompletionAllowed = $false
-            Evidence = ""
-        }
-    }
-    $completedHead = [string]$State.LessonsLearned.CompletedHead
-    if ([string]::IsNullOrWhiteSpace($completedHead) -or
-        [string]$State.CurrentHead -ne $completedHead) {
-        return [pscustomobject]@{
-            CompletionAllowed = $false
-            Evidence = ""
-        }
-    }
-
-    $createdCommit = [string]$State.LessonsLearned.TriggerHead -ne $completedHead
-    $reviewAfterCommit = [bool](Get-ReviewLoopObjectProperty `
-        -Object $State.LessonsLearned -Name "ReviewAfterCommit" -Default $false)
-    if ($createdCommit -and $reviewAfterCommit) {
-        return [pscustomobject]@{
-            CompletionAllowed = $false
-            Evidence = ""
-        }
-    }
-
-    return [pscustomobject]@{
-        CompletionAllowed = $true
-        Evidence = if ($createdCommit) {
-            "final retrospective guidance change verified"
-        }
-        else {
-            "retrospective accepted without a commit"
-        }
-    }
+    $phase = $State.LessonsLearned
+    $evidence = [ReviewLoop.ReviewCycle]::LessonsEvidence(
+        (Get-ReviewLoopObjectProperty $State -Name CompletionRequalificationRequired -Default $false),
+        $phase.Status, $State.CurrentHead, $phase.TriggerHead, $phase.CompletedHead,
+        (Get-ReviewLoopObjectProperty $phase -Name ReviewAfterCommit -Default $false))
+    return [pscustomobject]@{ CompletionAllowed = [bool]$evidence; Evidence = $evidence }
 }
 
 function Get-ReviewLoopLessonsLearnedCommitText {
@@ -4301,8 +4260,7 @@ function Invoke-ReviewLoopCriticGate {
         @((Get-ReviewLoopObjectProperty $pending -Name CriticRequests -Default @()))
     } else { Get-ReviewLoopPendingCriticRequests $State | Select-Object Id, Message })
     if ($null -eq $pending) {
-        $automaticDue = $startAfter -gt 0 -and $completedCount -ge $startAfter -and $completedCount -gt $covered
-        if (-not $automaticDue -and $requests.Count -eq 0) {
+        if (-not [ReviewLoop.ReviewCycle]::NeedsCritique($startAfter, $completedCount, $covered, $requests.Count)) {
             return
         }
         # New critiques belong only to the boundary before the next native review.
@@ -4319,8 +4277,7 @@ function Invoke-ReviewLoopCriticGate {
     $snapshot = Get-ReviewLoopRepositorySnapshot -RepoPath $RepoPath
     $finished = Get-ReviewLoopLessonsLearnedFinalCompletion -State $State
     if ($null -eq $pending -and ($finished.CompletionAllowed -or (
-        [int]$State.CleanPasses -ge [int]$Config.CleanPassesRequired -and
-        [string]$State.CleanHead -eq [string]$snapshot.Head -and
+        [ReviewLoop.ReviewCycle]::CleanGate($State.CleanPasses, $Config.CleanPassesRequired, $State.CleanHead, $snapshot.Head) -and
         (Test-ReviewLoopGitClean -RepoPath $RepoPath)))) {
         return
     }
@@ -4912,7 +4869,11 @@ function Invoke-ReviewLoopCore {
     }
 
     if ($null -ne $script:ReviewLoopHost) {
-        $script:ReviewLoopHost.CheckResume($statePath)
+        $script:ReviewLoopHost.CheckResume($statePath, $repo, $branch)
+    }
+    elseif ($null -ne $state -and $state.Status -eq 'paused' -and
+        (Get-ReviewLoopObjectProperty $state.Operator.Pause -Name UserPauseId -Default '')) {
+        throw 'A user pause requires explicit release through reviewloop.'
     }
     $effectiveReviewBase = if ($null -ne $state) {
         [string]$state.ReviewBase
@@ -5185,6 +5146,11 @@ function Invoke-ReviewLoopCore {
         Write-ReviewLoopState -Path $statePath -State $state | Out-Null
     }
     elseif ($resumed -and [string]$state.Status -in @("limit_reached", "paused")) {
+        if ($state.Status -eq 'paused' -and (Get-ReviewLoopObjectProperty $state.Operator.Pause -Name UserPauseId -Default '')) {
+            $release = $state.Operator.Pause.UserPauseId
+            $state.Operator.Pause | Add-Member ReleasedAt ([DateTimeOffset]::UtcNow.ToString('o')) -Force
+            Write-ReviewLoopStatus -Message "Explicit release of user pause $release." -Kind Info
+        }
         $state.Status = "running"
         $state.ExitCode = 0
         $state.BlockedReason = ""
@@ -5352,45 +5318,45 @@ function Invoke-ReviewLoopCore {
             Assert-ReviewLoopExecutionUnchanged -Config $config
             Invoke-ReviewLoopPauseBoundary $state $statePath Step
             Sync-ReviewLoopOperatorMessages -State $state -StatePath $statePath
-            if ($null -eq $state.Operator.Boundary) {
-                if (@(Get-ReviewLoopPendingOperatorMessages $state -Role Reviewer -Required).Count -gt 0) {
-                    $state.CompletionRequalificationRequired = $true
-                    $state.CleanPasses = 0
-                    $state.CleanHead = ''
-                }
-                elseif (@(Get-ReviewLoopPendingOperatorMessages $state -Role Fixer -Required).Count -gt 0 -and
-                    $state.Stage -ne 'review_round_requested' -and
-                    [int]$state.ReviewCyclesThisInvocation -lt [int]$config.MaxReviewCycles -and
-                    @(Get-ReviewLoopOpenFindings -Ledger $ledger).Count -eq 0 -and
-                    @(Get-ReviewLoopOpenWork -State $state).Count -eq 0 -and $null -eq $state.RetainedCandidate) {
-                    $state.ActiveClusterId = 'operator-' + [string]$state.Operator.Revisions.Fixer
-                    $state.ActiveFindingSource = 'operator'
-                    $state.ActiveFixAttempt = 0
-                    $state.ActiveStrategy = $null
-                    Set-ReviewLoopCheckpoint -State $state -StatePath $statePath -Stage strategy_ready
-                    Invoke-ReviewLoopFixWorkflow -Config $config -State $state -StatePath $statePath `
-                        -Ledger $ledger -LedgerPath $paths.LedgerPath -Findings @() -RepoPath $repo `
-                        -Speed $Speed -RunRoot $paths.RunRoot -CodexPath $CodexPath | Out-Null
-                    continue
-                }
+            $unsealed = $null -eq $state.Operator.Boundary
+            $reviewDue = $unsealed -and @(Get-ReviewLoopPendingOperatorMessages $state -Role Reviewer -Required).Count -gt 0
+            if ($reviewDue) {
+                $state.CompletionRequalificationRequired = $true
+                $state.CleanPasses = 0
+                $state.CleanHead = ''
             }
-            $finalLessonsCompletion = Get-ReviewLoopLessonsLearnedFinalCompletion -State $state
-            $cleanGateReady = [int]$state.CleanPasses -ge [int]$config.CleanPassesRequired -and
-                [string]$state.CleanHead -eq [string]$state.CurrentHead
-            if ($cleanGateReady -or $finalLessonsCompletion.CompletionAllowed -or
-                (-not $state.CompletionRequalificationRequired -and
-                    [string]$state.Stage -in @("lessons_learned_analyzing", "lessons_learned_completed"))) {
+            $cycle = [ReviewLoop.ReviewCycle]@{
+                Stage = $state.Stage
+                Used = $state.ReviewCyclesThisInvocation
+                Budget = $config.MaxReviewCycles
+                Clean = [ReviewLoop.ReviewCycle]::CleanGate($state.CleanPasses, $config.CleanPassesRequired, $state.CleanHead, $state.CurrentHead)
+                LessonsFinal = (Get-ReviewLoopLessonsLearnedFinalCompletion -State $state).CompletionAllowed
+                NeedsReview = $state.CompletionRequalificationRequired
+                HasWork = $null -ne $state.RetainedCandidate -or @(Get-ReviewLoopOpenFindings -Ledger $ledger).Count -gt 0 -or @(Get-ReviewLoopOpenWork -State $state).Count -gt 0
+                RequiredFix = $unsealed -and -not $reviewDue -and @(Get-ReviewLoopPendingOperatorMessages $state -Role Fixer -Required).Count -gt 0
+            }
+            $next = $cycle.Next()
+            if ($next -eq 'RequiredFix') {
+                $state.ActiveClusterId = 'operator-' + [string]$state.Operator.Revisions.Fixer
+                $state.ActiveFindingSource = 'operator'
+                $state.ActiveFixAttempt = 0
+                $state.ActiveStrategy = $null
+                Set-ReviewLoopCheckpoint -State $state -StatePath $statePath -Stage strategy_ready
+                Invoke-ReviewLoopFixWorkflow -Config $config -State $state -StatePath $statePath `
+                    -Ledger $ledger -LedgerPath $paths.LedgerPath -Findings @() -RepoPath $repo `
+                    -Speed $Speed -RunRoot $paths.RunRoot -CodexPath $CodexPath | Out-Null
+                continue
+            }
+            if ($next -in @('ProcessWork','AssessCompletion')) {
                 Assert-ReviewLoopRetainedCandidate -State $state
-                if (@(Get-ReviewLoopOpenFindings -Ledger $ledger).Count -gt 0 -or
-                    @(Get-ReviewLoopOpenWork -State $state).Count -gt 0 -or
-                    $null -ne $state.RetainedCandidate) {
+                if ($next -eq 'ProcessWork') {
                     Invoke-ReviewLoopOpenClusters -Config $config -State $state -StatePath $statePath -Ledger $ledger -LedgerPath $paths.LedgerPath -RepoPath $repo -Speed $Speed -RunRoot $paths.RunRoot -CodexPath $CodexPath
                     continue
                 }
                 if (-not (Test-ReviewLoopGitClean -RepoPath $repo)) {
                     throw "Completion requires the accepted clean repository tree."
                 }
-                if ($cleanGateReady) { $state.CompletionRequalificationRequired = $false }
+                if ($cycle.Clean) { $state.CompletionRequalificationRequired = $false }
                 try {
                     $lessonsGate = Invoke-ReviewLoopLessonsLearnedGate `
                         -Config $config -State $state -StatePath $statePath `
@@ -5428,10 +5394,7 @@ function Invoke-ReviewLoopCore {
                 }
                 continue
             }
-            if (
-                [int]$state.ReviewCyclesThisInvocation -ge [int]$config.MaxReviewCycles -and
-                [string]$state.Stage -ne "reviewing"
-            ) {
+            if ($next -eq 'LimitReached') {
                 $state.Status = "limit_reached"
                 $state.ExitCode = 4
                 Set-ReviewLoopCheckpoint `
@@ -5580,7 +5543,9 @@ function Invoke-ReviewLoopCore {
             }
             return [pscustomobject]@{
                 Status = 'paused'; ExitCode = 5; Reason = 'Operator pause reached.'
-                NextSteps = @('Address the pause reason, then explicitly run the same compatible command to continue.')
+                NextSteps = if ($state.Operator.Pause.UserPauseId) {
+                    @('Wait for explicit user consent, then release the current pause ID via the dashboard or reviewloop release.')
+                } else { @('Address the pause reason, then explicitly run the same compatible command to continue.') }
                 RunRoot = $paths.RunRoot; StatePath = $statePath; LedgerPath = $paths.LedgerPath
                 ReviewCycles = $state.ReviewCycle; CleanPasses = $state.CleanPasses
                 Pause = $state.Operator.Pause

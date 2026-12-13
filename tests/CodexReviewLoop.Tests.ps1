@@ -43,7 +43,8 @@ function Get-TestActiveFiles {
     Get-ChildItem -File -LiteralPath $root
     Get-ChildItem -Directory -LiteralPath $root |
         Where-Object Name -NotIn @('archive','analysis','tests','eval-results','runs','profiles','.git') |
-        Get-ChildItem -Recurse -File
+        Get-ChildItem -Recurse -File |
+        Where-Object { $_.FullName -notmatch '[\\/]app[\\/](bin|obj|out)[\\/]' }
 }
 
 function New-TestFinding {
@@ -2735,8 +2736,7 @@ Fixer result and targeted-test evidence:
     }
 
     It "has no active PKonf-specific coupling" {
-        $active = Get-ChildItem -Recurse -File -LiteralPath $root |
-            Where-Object { $_.FullName -notmatch '\\archive\\|\\analysis\\|\\tests\\|\\eval-results\\|\\runs\\|\\profiles\\|\\.git\\' }
+        $active = @(Get-TestActiveFiles)
         $text = ($active | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
         $text | Should Not Match '(?i)\bPKonf\b'
     }

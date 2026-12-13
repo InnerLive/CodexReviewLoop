@@ -76,7 +76,7 @@ function Invoke-TestLaneGroup {
         $resultPath = Join-Path $resultRoot "$safeName.xml"
         $logPath = Join-Path $resultRoot "$safeName.log"
         $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-        $startInfo.FileName = (Get-Command pwsh.exe -ErrorAction Stop |
+        $startInfo.FileName = (Get-Command pwsh -CommandType Application -ErrorAction Stop |
             Select-Object -First 1).Source
         $startInfo.UseShellExecute = $false
         $startInfo.WorkingDirectory = $resultRoot
@@ -130,6 +130,7 @@ function Invoke-TestLaneGroup {
         $summary = $document.'test-results'
         $total = [int]$summary.total
         $failed = [int]$summary.failures + [int]$summary.errors
+        if ($_.Process.ExitCode -ne 0 -and $failed -eq 0) { throw "Pester worker exited unexpectedly: $($_.Lane.Name)" }
         $skipped = [int]$summary.'not-run'
         return [pscustomobject]@{
             Name = [string]$_.Lane.Name
@@ -139,7 +140,9 @@ function Invoke-TestLaneGroup {
             Skipped = $skipped
             Seconds = $seconds
             Error = if ($failed -gt 0 -or $_.Process.ExitCode -ne 0) {
-                (Get-Content -LiteralPath $_.LogPath -Tail 60) -join [Environment]::NewLine
+                ($document.SelectNodes('//test-case[failure]') | ForEach-Object {
+                    "$($_.name) - $($_.failure.InnerText)"
+                }) -join [Environment]::NewLine
             } else { "" }
         }
     })
@@ -210,7 +213,7 @@ $failures = @($results | Where-Object { [int]$_.Failed -gt 0 })
 Remove-Item -LiteralPath $resultRoot -Recurse -Force -ErrorAction SilentlyContinue
 foreach ($failure in $failures) {
     if (-not [string]::IsNullOrWhiteSpace([string]$failure.Error)) {
-        Write-Error "$($failure.Name): $($failure.Error)"
+        Write-Error "$($failure.Name): $($failure.Error)" -ErrorAction Continue
     }
 }
 if ($failures.Count -gt 0) {

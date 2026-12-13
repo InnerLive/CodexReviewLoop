@@ -1,4 +1,7 @@
 $script:ModuleRoot = $PSScriptRoot
+if (-not ('ReviewLoop.ReviewCycle' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'src/ReviewCycle.cs')
+}
 
 $sourceFiles = @(
     "src\Common.ps1",

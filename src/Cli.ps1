@@ -15,10 +15,10 @@ function Resolve-CodexCliExecutable {
         Get-Command "codex.ps1" -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($null -eq $command) {
-        $command = Get-Command "codex.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $command = Get-Command "codex.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($null -eq $command) {
-        $command = Get-Command "codex.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $command = Get-Command "codex.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($null -eq $command) {
         throw (New-ReviewLoopFailureException `
@@ -160,7 +160,13 @@ function New-CodexProcessStartInfo {
             [void]$info.ArgumentList.Add($prefix)
         }
     }
-    elseif ($extension -ieq ".cmd" -or $extension -ieq ".bat") {
+    elseif ($IsWindows -and $extension -ieq ".cmd" -and
+        (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $CodexExecutable) 'node_modules/@openai/codex/bin/codex.js'))) {
+        $info = [System.Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        [void]$info.ArgumentList.Add((Join-Path (Split-Path -Parent $CodexExecutable) 'node_modules/@openai/codex/bin/codex.js'))
+    }
+    elseif ($IsWindows -and ($extension -ieq ".cmd" -or $extension -ieq ".bat")) {
         $info = [System.Diagnostics.ProcessStartInfo]::new()
         $info.FileName = $env:ComSpec
         foreach ($prefix in @("/d", "/s", "/c", $CodexExecutable)) {

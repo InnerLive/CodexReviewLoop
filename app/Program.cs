@@ -9,7 +9,7 @@ internal static class Program
     const string Help = """
         reviewloop · unattended branch review via the authenticated Codex CLI
 
-        run [--repo PATH] [--config FILE.toml] [--new] [--review-base REF]
+        run --repo PATH [--config FILE.toml] [--new] [--review-base REF]
             [--task-context TEXT] [--reviewer-instructions TEXT] [--codex-path PATH]
             [--speed standard|fast] [--model-tier Auto|Economy|Balanced|Quality]
             [--output-mode compact|balanced|detailed] [--heartbeat-seconds N]
@@ -19,9 +19,9 @@ internal static class Program
         list | status ID [--since CURSOR]
         message ID Reviewer,Architect,Fixer TEXT [--required] [--id GUID]
         reassess ID TEXT [--id GUID] | critic ID TEXT [--id GUID]
-        pause ID AfterRole|AfterRound|BeforeCommit|BeforeCompletion TEXT [--user] [--id GUID]
+        pause ID AfterRole|AfterRound|BeforeCommit|BeforeCompletion TEXT [--agent] [--id GUID]
         resume ID | release ID PAUSE-ID
-        ui | install
+        ui [--no-browser] | install [--skills-path PATH] | install-agreements
 
         ReviewLoop uses unattended full access. Only use trusted repositories and profiles.
         A user pause requires explicit permission for that specific release.
@@ -41,6 +41,10 @@ internal static class Program
             {
                 case ["ui"]: await Dashboard.Serve(true); break;
                 case ["ui", "--no-browser"]: await Dashboard.Serve(false); break;
+                case ["install"] or ["install-agreements"] or ["install", "--skills-path", _]:
+                    using (var engine = new Engine(null, true))
+                        engine.Install(args[0] == "install-agreements", args.Length == 3 ? Path.GetFullPath(args[2]) : null);
+                    break;
                 case ["run", .. var options]: return Run(options);
                 case ["release", var id, var pause]:
                     return Run(Runs.Resume(id, Guid.Parse(pause).ToString()), id, pause);
@@ -66,10 +70,15 @@ internal static class Program
         catch (Exception ex)
         {
             string reason = Safe.Text(ex.Message);
-            if (args.Contains("--json"))
-                Console.WriteLine(JsonSerializer.Serialize(new { Status = "failed", ExitCode = 1, Reason = reason }));
+            var code = args[0] is "run" or "resume" or "release" ? 2 : 1;
+            if (args[0] == "status")
+                Console.WriteLine(JsonSerializer.Serialize(new { Error = reason }));
+            else if (args.Contains("--json"))
+                Console.WriteLine(JsonSerializer.Serialize(new { Status = "failed", ExitCode = code, Reason = reason,
+                    NextSteps = new[] { "Check the selected repository, profile and reviewloop --help." },
+                    RunRoot = "", StatePath = "", LedgerPath = "", ReviewCycles = 0, CleanPasses = 0 }));
             else Console.Error.WriteLine(reason);
-            return 1;
+            return code;
         }
     }
 
@@ -79,7 +88,7 @@ internal static class Program
         string? target = args[0] is "message" or "pause" ? args[position++] : null;
         string text = args[position++];
         string? request = null;
-        bool required = false, user = false;
+        bool required = false, user = true;
         while (position < args.Length)
         {
             switch (args[position++])
@@ -87,6 +96,7 @@ internal static class Program
                 case "--id": request = args[position++]; break;
                 case "--required" when args[0] == "message": required = true; break;
                 case "--user" when args[0] == "pause": user = true; break;
+                case "--agent" when args[0] == "pause": user = false; break;
                 default: throw new ArgumentException("Unsupported intervention option.");
             }
         }
@@ -122,10 +132,18 @@ internal static class Program
             resume.Add(key);
             if (!flag) resume.Add((string)value);
         }
+        if (parameters["RepoPath"] is not string path || string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("Select the target explicitly with --repo PATH or --repo .");
+        if (parameters.ContainsKey("RequalifyExternalRefChange") || parameters.ContainsKey("RequalificationDryRun"))
+        {
+            if (string.IsNullOrWhiteSpace((string?)parameters["RequalifyExternalRefChange"])
+                || !File.Exists((string?)parameters["ConfigPath"]) || parameters.ContainsKey("NewRun"))
+                throw new ArgumentException("Recovery requires --requalify-external-ref-change FILE, an existing --config and no --new.");
+        }
         bool json = parameters.ContainsKey("Json");
         var session = new RunSession { ExpectedId = id, Release = pause, Monitor = !json };
         using var engine = new Engine(session, !json);
-        var repo = engine.Root((string?)parameters["RepoPath"] ?? ".");
+        var repo = engine.Root(path);
         var config = Profiles.Resolve(engine, repo, (string?)parameters["ConfigPath"],
             id != null || parameters.ContainsKey("RequalifyExternalRefChange"));
         parameters["RepoPath"] = repo;

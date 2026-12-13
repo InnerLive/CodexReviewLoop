@@ -168,6 +168,7 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
     $callHash = (Get-FileHash -LiteralPath $calls).Hash
     Invoke-FixtureCommand @('resume',$id) -Expected 1,2 | Out-Null
     Invoke-FixtureCommand $run -Expected 1,2 | Out-Null
+    Invoke-FixtureCommand ($run + '--new') -Expected 1,2 | Out-Null
     Invoke-FixtureCommand @('release',$id,[guid]::NewGuid().ToString()) -Expected 1,2 | Out-Null
     $still = Get-FixtureRun
     if ($still.id -cne $id -or $still.status -ne 'paused' -or $still.pauseId -cne $pauseId -or

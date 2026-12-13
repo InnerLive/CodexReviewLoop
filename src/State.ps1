@@ -28,9 +28,7 @@ function Get-ReviewLoopCompletedReviewCount {
 function Test-ReviewLoopCycleBoundary {
     param([Parameter(Mandatory = $true)][object]$State)
 
-    return $null -eq $State.ActiveRoleCall -and [string]$State.Stage -in @(
-        "initialized", "clean_review", "fix_committed", "review_round_requested", "limit_reached"
-    )
+    return $null -eq $State.ActiveRoleCall -and [ReviewLoop.ReviewCycle]::IsBoundary($State.Stage)
 }
 
 function Get-ReviewLoopLatestCritique {
@@ -239,6 +237,11 @@ function Read-ReviewLoopLedger {
         return New-ReviewLoopLedger -RepoPath $RepoPath
     }
     $ledger = ConvertTo-ReviewLoopLedgerV2 (Read-ReviewLoopJson -Path $Path)
+    if ($RepoPath -and -not [string]::Equals((Get-ReviewLoopComparablePath $ledger.RepoPath),
+        (Get-ReviewLoopComparablePath $RepoPath), $script:PathComparison) -and
+        -not (Test-ReviewLoopSamePath $ledger.RepoPath $RepoPath)) {
+        throw 'Ledger belongs to a different repository.'
+    }
     foreach ($finding in @($ledger.Findings)) {
         if ($finding.PSObject.Properties.Name -notcontains "VerifiedRecurrenceCount") {
             $finding | Add-Member -NotePropertyName VerifiedRecurrenceCount -NotePropertyValue 0

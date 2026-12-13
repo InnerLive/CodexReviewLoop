@@ -126,7 +126,7 @@ function render(){
       break;
     }
     case 'Tests':
-      details('Targeted test',s.LastFixerResult?.testExecution,true);
+      details('Targeted test',s.Operator?.TargetedTest?.Execution||s.LastFixerResult?.StructuredResult?.testExecution,true);
       details('Gate recovery',s.ActiveHostGateRecovery);
       files(/-gate-/);break;
     case 'Interventions':

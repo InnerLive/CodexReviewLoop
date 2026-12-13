@@ -93,7 +93,7 @@ public static class Profiles
         if (!source.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected a .psd1 input.");
         var values = (Hashtable)ConvertValue(engine.DataFile(Path.GetFullPath(source)));
-        if (values["LogRoot"] is string log && !Path.IsPathRooted(log))
+        if (values["LogRoot"] is string log && !Path.IsPathRooted(Environment.ExpandEnvironmentVariables(log)))
         {
             var directory = Directory.GetParent(Path.GetFullPath(source))!;
             if (originalRoot != null) directory = new DirectoryInfo(originalRoot);
@@ -101,7 +101,7 @@ public static class Profiles
                 directory = directory.Parent!;
             else if (!File.Exists(Path.Combine(directory.FullName, "CodexReviewLoop.psm1")))
                 throw new InvalidDataException("Relative LogRoot needs the original tool directory. Pass --from-root PATH.");
-            values["LogRoot"] = Path.GetFullPath(log, directory.FullName);
+            values["LogRoot"] = Path.GetFullPath(Environment.ExpandEnvironmentVariables(log), directory.FullName);
         }
         WriteNew(destination, values, engine.Validate);
     }
@@ -119,17 +119,10 @@ public static class Profiles
             }
             if (Directory.Exists(profiles))
             {
-                var matches = Directory.EnumerateFiles(profiles, "*.toml")
-                    .Where(p => Read(p)["RepositoryPath"] is string root && Runs.Same(root, repo)).ToArray();
-                if (matches.Length > 1) throw new InvalidDataException("Several profiles match. Pass --config.");
-                if (matches.Length == 1) return matches[0];
+                var match = engine.FindProfile(profiles, repo);
+                if (match.Length != 0) return match;
             }
-            var name = new DirectoryInfo(repo).Name;
-            for (int i = 1; ; i++)
-            {
-                requested = Path.Combine(profiles, $"{name}-{i:D3}.toml");
-                if (!File.Exists(requested)) break;
-            }
+            requested = engine.NextProfile(profiles, new DirectoryInfo(repo).Name);
         }
         string path = Path.GetFullPath(requested);
         if (!path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase))

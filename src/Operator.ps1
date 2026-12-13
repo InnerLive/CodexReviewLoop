@@ -370,16 +370,13 @@ function Invoke-ReviewLoopPauseBoundary {
         $null -ne $State.Operator.InterruptedFixerCall -or
         $null -ne $State.ActiveHostGateRecovery) { return }
     if ($null -ne $State.PendingCommit -and $At -ne 'CommitRecovery') { return }
-    $postReviewStages = @('lessons_learned_analyzing', 'lessons_learned_completed')
-    $roundBoundary = (Test-ReviewLoopCycleBoundary $State) -or $State.Stage -in $postReviewStages
+    $roundBoundary = (Test-ReviewLoopCycleBoundary $State) -or [ReviewLoop.ReviewCycle]::IsRetrospective($State.Stage)
     $due = @($State.Operator.Requests | Where-Object {
         if ((Get-ReviewLoopObjectProperty $_ -Name Kind -Default '') -ne 'pause' -or $_.Status -ne 'pending') { return $false }
-        $missed = ($_.PauseAt -eq 'BeforeCommit' -and ($_.Target.Boundary -eq 'commit' -or
-            $At -eq 'BeforeCompletion' -or $null -ne $State.PendingCommit)) -or
-            ($_.PauseAt -eq 'AfterRound' -and [int]$State.ReviewCycle -gt [int]$_.Target.Cycle)
-        $_.Missed = [bool]$missed
-        return $missed -or $_.PauseAt -eq 'AfterRole' -or $_.PauseAt -eq $At -or
-            ($_.PauseAt -eq 'AfterRound' -and ($roundBoundary -or $_.Target.Stage -in $postReviewStages -or $At -eq 'BeforeCompletion'))
+        $decision = [ReviewLoop.ReviewCycle]::Pause($_.PauseAt, $At, $_.Target.Boundary, $_.Target.Stage,
+            $roundBoundary, ($null -ne $State.PendingCommit), $State.ReviewCycle, $_.Target.Cycle)
+        $_.Missed = $decision -eq 'Missed'
+        return $decision -ne 'Wait'
     })
     if ($due.Count -eq 0) { return }
     $latest = $State.RoleCalls | Select-Object -Last 1

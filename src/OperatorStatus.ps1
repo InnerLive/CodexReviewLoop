@@ -170,6 +170,11 @@ function Get-ReviewLoopOperatorStatus {
         $saved.Pause = [pscustomobject]@{ At = $pause.At; Stage = $pause.Stage; Requests = @(
             $state.Operator.Requests | Where-Object Id -In $pause.RequestIds | Select-Object Id, PauseAt, Reached, Missed
         ) }
+        if (Get-ReviewLoopObjectProperty $pause -Name UserPauseId -Default '') {
+            $saved.Pause | Add-Member UserPauseId $pause.UserPauseId
+            $saved.Pause | Add-Member Reasons @($state.Operator.Requests | Where-Object Id -In $pause.RequestIds |
+                ForEach-Object { Get-ReviewLoopOperatorStatusReason $_.Message })
+        }
     }
     $requests = [Collections.Generic.List[object]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

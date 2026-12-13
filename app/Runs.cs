@@ -97,13 +97,25 @@ public sealed class RunSession
     readonly HashSet<string> reported = [];
 
     // Called after run selection, inside the original repository lock.
-    public void CheckResume(string path)
+    public void CheckResume(string path, string repo, string branch)
     {
+        foreach (var run in Runs.List())
+            if (!string.IsNullOrEmpty(run.PauseId) && Runs.Same(run.Repo, repo) && run.Branch == branch
+                && (string.IsNullOrEmpty(path) || Runs.Id(path) != run.Id))
+                throw new InvalidOperationException($"Run {run.Id} is on user pause. Release it explicitly first.");
         if (ExpectedId != null && (string.IsNullOrEmpty(path) || Runs.Id(path) != ExpectedId))
             throw new InvalidOperationException("Selected run changed. Refresh the run list.");
         if (string.IsNullOrEmpty(path)) return;
         var state = Runs.Read(path);
         string? actual = state["Status"]?.ToString() == "paused" ? state["Operator"]?["Pause"]?["UserPauseId"]?.ToString() : null;
+        if (state["Status"]?.ToString() == "paused")
+        {
+            var ids = state["Operator"]!["Pause"]!["RequestIds"]!.AsArray().Select(i => i!.ToString()).ToHashSet();
+            var reached = state["Operator"]!["Requests"]!.AsArray().Where(r => ids.Contains(r!["Id"]!.ToString())).ToArray();
+            if (ids.Count == 0 || reached.Length != ids.Count || reached.Any(r => r!["Status"]?.ToString() != "reached")
+                || reached.Any(r => (bool?)r!["UserPause"] == true) != Guid.TryParseExact(actual, "D", out _))
+                throw new InvalidDataException("Inconsistent pause ownership in checkpoint.");
+        }
         if ((actual ?? "") != (Release ?? ""))
             throw new InvalidOperationException("User pause requires explicit release of the current pause ID.");
     }

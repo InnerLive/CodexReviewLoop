@@ -3,7 +3,8 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$SkillsPath = (Join-Path (
         [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
-    ) ".agents\skills")
+    ) ".agents\skills"),
+    [string]$ExecutablePath
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,7 +32,9 @@ foreach ($skillName in $skillNames) {
     Copy-Item -LiteralPath (Join-Path $sourceRoot $skillName) `
         -Destination $SkillsPath -Recurse -Force
     if ($skillName -eq "review-loop") {
-        @{ repositoryPath = $repositoryRoot } | ConvertTo-Json |
+        $binding = @{ repositoryPath = $repositoryRoot }
+        if ($ExecutablePath) { $binding.executablePath = $ExecutablePath }
+        $binding | ConvertTo-Json |
             Set-Content -LiteralPath (Join-Path $SkillsPath "review-loop\installation.json") `
                 -Encoding utf8NoBOM
     }

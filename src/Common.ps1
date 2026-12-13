@@ -1,5 +1,8 @@
 Set-StrictMode -Version Latest
 $script:ReviewLoopHost = Get-Variable -Name ReviewLoopSession -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+$script:PathComparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+$script:PathRegexOptions = [Text.RegularExpressions.RegexOptions]::CultureInvariant
+if ($IsWindows) { $script:PathRegexOptions = $script:PathRegexOptions -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase }
 
 function New-ReviewLoopFailureException {
     param(
@@ -311,7 +314,8 @@ function Find-ReviewLoopProfileByRepository {
         return ""
     }
     $matches = [System.Collections.Generic.List[string]]::new()
-    foreach ($profile in @(Get-ChildItem -LiteralPath $ProfilesRoot -Filter "*.psd1" -File)) {
+    $pattern = if ('ReviewLoop.Profiles' -as [type]) { '*.toml' } else { '*.psd1' }
+    foreach ($profile in @(Get-ChildItem -LiteralPath $ProfilesRoot -Filter $pattern -File)) {
         try {
             $config = Read-ReviewLoopProfile $profile.FullName
         }
@@ -360,7 +364,8 @@ function Get-ReviewLoopNextProfilePath {
         $safeName = "repository"
     }
     $namePattern = "^{0}-(\d+)$" -f [regex]::Escape($safeName)
-    $numbers = @(Get-ChildItem -LiteralPath $ProfilesRoot -Filter "*.psd1" -File |
+    $ext = if ('ReviewLoop.Profiles' -as [type]) { 'toml' } else { 'psd1' }
+    $numbers = @(Get-ChildItem -LiteralPath $ProfilesRoot -Filter "*.$ext" -File |
         Where-Object { $_.BaseName -match $namePattern } |
         ForEach-Object {
             if ($_.BaseName -match $namePattern) {
@@ -374,7 +379,7 @@ function Get-ReviewLoopNextProfilePath {
         [int64](($numbers | Measure-Object -Maximum).Maximum) + 1L
     }
     do {
-        $path = Join-Path $ProfilesRoot ("{0}-{1:D3}.psd1" -f $safeName, $next)
+        $path = Join-Path $ProfilesRoot ("{0}-{1:D3}.$ext" -f $safeName, $next)
         $next++
     } while (Test-Path -LiteralPath $path)
     return $path
@@ -879,7 +884,7 @@ function Import-ReviewLoopConfig {
         [System.IO.Path]::GetFullPath($configuredLogRoot)
     }
     else {
-        $relativeRoot = if ($absolute.EndsWith('.toml')) { Split-Path -Parent $absolute } else { $script:ModuleRoot }
+        $relativeRoot = if ([IO.Path]::GetExtension($absolute) -eq '.toml') { Split-Path -Parent $absolute } else { $script:ModuleRoot }
         [System.IO.Path]::GetFullPath((Join-Path $relativeRoot $configuredLogRoot))
     }
     if ($absolute.EndsWith('.toml', [StringComparison]::OrdinalIgnoreCase)) {
@@ -907,6 +912,9 @@ function Assert-ReviewLoopConfigValues {
     }
     if ($Config.ReviewerInstructions -isnot [string]) {
         throw "Configuration value 'ReviewerInstructions' must be a string."
+    }
+    if ($Config.AutoCommit -isnot [bool]) {
+        throw "Configuration value 'AutoCommit' must be a boolean."
     }
     if ($Config.ReviewAfterLessonsLearnedCommit -isnot [bool]) {
         throw "Configuration value 'ReviewAfterLessonsLearnedCommit' must be a boolean."
@@ -1017,8 +1025,7 @@ function Assert-ReviewLoopConfigValues {
             try {
                 [void][regex]::new(
                     [string]$patternValue,
-                    [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor
-                        [System.Text.RegularExpressions.RegexOptions]::CultureInvariant,
+                    $script:PathRegexOptions,
                     [TimeSpan]::FromSeconds(1))
             }
             catch {
@@ -1335,7 +1342,7 @@ function Update-ReviewLoopLiveConfig {
         }
         $beforeFingerprint = ConvertTo-ReviewLoopFingerprintData -Value $beforeValue
         $afterFingerprint = ConvertTo-ReviewLoopFingerprintData -Value $afterValue
-        if ($beforeFingerprint -eq $afterFingerprint) {
+        if ($beforeFingerprint -ceq $afterFingerprint) {
             continue
         }
         $Config[$key] = $afterValue
@@ -1526,6 +1533,7 @@ function Assert-ReviewLoopProcessCommandLine {
     param([Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo)
 
     # CreateProcessW counts the complete UTF-16 command line, including NUL.
+    if (-not $IsWindows) { return }
     $limit = 32767
     $length = (Get-ReviewLoopProcessCommandLine -StartInfo $StartInfo).Length + 1
     if ($length -gt $limit) {
@@ -1549,6 +1557,8 @@ function Invoke-ReviewLoopGitProcess {
         $startInfo.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
         $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
         $startInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+        # All paths supplied by the loop are data, including brackets and glob characters.
+        $startInfo.Environment['GIT_LITERAL_PATHSPECS'] = '1'
         foreach ($argument in $Arguments) {
             [void]$startInfo.ArgumentList.Add([string]$argument)
         }
@@ -1614,33 +1624,43 @@ function Get-ReviewLoopGitValue {
 function Test-ReviewLoopGitClean {
     param([Parameter(Mandatory = $true)][string]$RepoPath)
 
-    return [string]::IsNullOrWhiteSpace((Get-ReviewLoopGitValue -RepoPath $RepoPath -Arguments @("status", "--porcelain")))
+    return [string]::IsNullOrWhiteSpace((Get-ReviewLoopGitValue -RepoPath $RepoPath -Arguments @("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")))
+}
+
+function Get-ReviewLoopGitPaths {
+    param([string]$RepoPath, [string[]]$Arguments)
+
+    $result = Invoke-ReviewLoopGitProcess -Arguments (@('-C', $RepoPath) + $Arguments)
+    if ($result.ExitCode -ne 0) { throw "Git could not enumerate changes: $($result.Stderr)" }
+    if ($result.Stdout.Length -eq 0) { return }
+    if (-not $result.Stdout.EndsWith([char]0)) { throw "Incomplete Git path list." }
+    foreach ($path in $result.Stdout.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($path.Contains([char]0xfffd) -or $path.Contains('\') -or $path -cne $path.Trim()) {
+            throw "Cannot safely represent repository path '$path'."
+        }
+        $path
+    }
+}
+
+function Get-ReviewLoopDistinctPaths {
+    param([string[]]$Paths)
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $Paths) { [void]$set.Add($path) }
+    [string[]]$sorted = @($set)
+    [array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
 }
 
 function Get-ReviewLoopWorktreePatch {
     param([Parameter(Mandatory = $true)][string]$RepoPath)
 
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--name-only', '--no-renames', 'HEAD', '--')
-    $changed = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git diff --name-only failed."
-    }
-    $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'ls-files', '--others', '--exclude-standard')
-    $untracked = @($gitResult.Lines)
-    if ($gitResult.ExitCode -ne 0) {
-        throw "git ls-files --others failed."
-    }
-    $untrackedSet = [System.Collections.Generic.HashSet[string]]::new(
-        [StringComparer]::OrdinalIgnoreCase)
-    foreach ($path in $untracked) {
-        [void]$untrackedSet.Add([string]$path)
-    }
-
+    $changed = @(Get-ReviewLoopGitPaths $RepoPath @('diff', '--name-only', '-z', '--no-renames', 'HEAD', '--'))
+    $untracked = @(Get-ReviewLoopGitPaths $RepoPath @('ls-files', '-z', '--others', '--exclude-standard'))
+    $untrackedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $untracked) { [void]$untrackedSet.Add($path) }
     $parts = [System.Collections.Generic.List[string]]::new()
-    foreach ($path in @($changed + $untracked | Where-Object {
-        -not [string]::IsNullOrWhiteSpace([string]$_)
-    } | Sort-Object -Unique)) {
-        $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--binary', '--no-ext-diff', '--no-renames', '--unified=80', 'HEAD', '--', ([string]$path))
+    foreach ($path in (Get-ReviewLoopDistinctPaths ($changed + $untracked))) {
+        $gitResult = Invoke-ReviewLoopGitProcess -Arguments @('-C', $RepoPath, 'diff', '--binary', '--no-ext-diff', '--no-renames', '--unified=80', 'HEAD', '--', $path)
         $patch = @($gitResult.Lines)
         if ($gitResult.ExitCode -ne 0) {
             throw "git diff failed for path '$path'."
