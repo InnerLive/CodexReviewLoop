@@ -2,25 +2,62 @@
 
 [Back to the README](../README.md)
 
-The [.NET package](package.md) uses TOML. This reference describes settings
-shared with the PowerShell source harness and uses its PSD1 notation. A profile binds
-the review base, logs, quality gates, and Codex roles to a repository.
+A [.NET package](package.md) TOML profile binds the review base, logs, quality gates and Codex roles
+to one repository. Only use trusted profiles. Gates can execute programs
+with the user's permissions.
 
 ## Profile discovery
 
-Without `-ConfigPath`, the loop checks:
+Use `reviewloop run --repo PATH --config FILE.toml` to select a profile.
+Without `--config`, the loop uses the first match in this order.
 
-1. `<repository>\.codex-review-loop.psd1`
-2. `<repository>\.codex\review-loop.psd1`
-3. The tool's `profiles\` directory for a profile whose `RepositoryPath`
+1. `<repository>/.codex-review-loop.toml`
+2. `<repository>/.codex/review-loop.toml`
+3. A unique profile under `<ReviewLoop home>/profiles` whose `RepositoryPath`
    matches the canonical Git root
 
-If no profile matches, the loop creates and immediately uses a commented
-profile such as `profiles\MyProject-001.psd1`. Repositories with the same folder
-name receive separate numbered profiles.
+ReviewLoop home defaults to the user's local application data directory
+under `ReviewLoop`. Use `REVIEWLOOP_HOME` to select a private directory
+outside your worktrees. Use the same location for the CLI and dashboard.
 
-An explicit missing `-ConfigPath` is also created automatically. A profile with
-a `RepositoryPath` cannot be used for another repository.
+With no match, the loop creates a commented profile such as
+`profiles/MyProject-001.toml`. Repositories with the same folder name receive
+separate numbered files. A missing explicit profile is also created on first
+use. Recovery requires the existing file. A nonempty `RepositoryPath` must
+be absolute and bind to the reviewed repository.
+
+## One-time conversion
+
+Finish old runs with the original installation. Checkpoints, ledgers and
+pending requests stay in the previous version. Convert each PSD1 file once.
+Choose a new destination outside your worktree or place the TOML file next to
+its repository-local predecessor.
+
+```text
+reviewloop migrate /old/tool/profiles/sample.psd1 /private/sample.toml
+reviewloop migrate /project/.codex-review-loop.psd1 /project/.codex-review-loop.toml --from-root /old/tool
+```
+
+The converter reads literal tables, arrays, integers, booleans, quoted
+strings, here-strings and comments without running PowerShell. It rejects
+expressions, variable interpolation, unknown top-level keys, duplicate keys
+and invalid policies. The converter checks the TOML round trip and validates
+the configuration before installing a new file. It leaves the source and
+any existing destination untouched. Review absolute paths and gate commands
+when moving to another machine.
+
+For a relative legacy `LogRoot`, `--from-root` identifies the previous tool
+directory. The parent of an old `profiles` directory is inferred automatically.
+The converted file contains the absolute path. Relative paths in a new TOML
+profile resolve from the profile's directory. The new runtime keeps its
+own data in a `reviewloop-vNext` subdirectory of `LogRoot`.
+
+A local PSD1 encountered before a matching TOML file stops discovery.
+With no matching TOML file, ReviewLoop also checks the previous skill
+installation and its own profiles directories for bound PSD1 files.
+For a separate old installation, set `REVIEWLOOP_LEGACY_ROOT` to that
+installation directory. Unregistered installations cannot be discovered.
+If the converted file is elsewhere, pass `--config` on every new run.
 
 ## Important settings
 
@@ -30,26 +67,25 @@ a `RepositoryPath` cannot be used for another repository.
 | `RepositoryPath` | Canonical Git root | Prevents profile collisions |
 | `ReviewBase` | `Auto` | Revision or conservative automatic parent-branch selection |
 | `ReviewerInstructions` | Empty string | Optional supplemental native Reviewer developer instructions |
-| `LogRoot` | `.\runs` | Ledger, checkpoints, and logs |
+| `LogRoot` | `<ReviewLoop home>/runs` | Ledger, checkpoints, and logs |
 | `CleanPassesRequired` | `2` | Live-reloaded completion gate |
-| `MaxReviewCycles` | `12` | Native review calls allowed per script invocation |
+| `MaxReviewCycles` | `12` | Native review calls allowed per invocation |
 | `CriticStartAfterReviews` | `5` | Start automatic critiques at this many completed native reviews, then after every finished review/fix round; `0` disables automatic critiques |
 | `LessonsLearnedCommitThreshold` | `6` | Verified loop commits required for the conditional completion analysis; `0` disables it |
-| `ReviewAfterLessonsLearnedCommit` | `$false` | Require normal clean native reviews after a real lessons-learned commit |
+| `ReviewAfterLessonsLearnedCommit` | `false` | Require normal clean native reviews after a real lessons-learned commit |
 | `MaxFixAttempts` | `2` | Live-reloaded Fixer calls before returning to native review |
 | `InactivityTimeoutMinutes` | `30` | Live-reloaded child-process inactivity limit; zero or less disables it |
 | `TargetedTestRepositoryChanges` | `Fail` | Live-reloaded policy for repository changes made by model-selected targeted tests |
-| `AutoCommit` | `$true` | Live-reloaded commit behavior |
+| `AutoCommit` | `true` | Live-reloaded commit behavior |
 | `CommitMessagePrefix` | `Review-Loop` | Live-reloaded prefix for future verified commits |
 | `HostGates` | Detected checks | Required checks before every commit |
 | `ModelTier` | User setting or `Auto` | Model and reasoning preset for new runs |
 | `RoleOverrides` | Empty | Explicit model and reasoning per role, live-reloaded at role boundaries |
 
-Relative `LogRoot` paths are resolved against the Codex Review Loop
-installation, not the current shell directory or reviewed repository.
+A minimal profile has `Name`, `ReviewBase`, `LogRoot` and `HostGates`.
+Keep `HostGates = []` only for a project that needs no mandatory checks.
 
-Generated numeric values are recommendations, not enforced policy. Useful
-starting points are:
+Generated numeric values are recommendations. Typical starting points follow.
 
 - `CleanPassesRequired`: 2-3
 - `MaxReviewCycles`: 6-30
@@ -60,13 +96,13 @@ starting points are:
 The loop accepts integer values outside these ranges. The profile owner chooses
 the tradeoff appropriate for the repository and run.
 
-`MaxReviewCycles` is a user-controlled token and time budget for one script
+`MaxReviewCycles` is a user-controlled token and time budget for one
 invocation. Every new invocation resets this counter to zero while retaining
 the existing checkpoint. Reaching the limit returns `limit_reached` without
 blocking findings; running the same command continues with a fresh budget.
 
-With `AutoCommit = $true`, the loop commits the exact verified tree after all
-host gates pass. With `AutoCommit = $false`, it stages that verified tree and
+With `AutoCommit = true`, the loop commits the exact verified tree after all
+host gates pass. With `AutoCommit = false`, it stages that verified tree and
 stops at a resumable checkpoint. The user may create the prepared commit
 manually, or enable `AutoCommit` and resume the same run.
 
@@ -95,8 +131,8 @@ fix, and commit boundaries:
 - `LessonsLearnedCommitThreshold` applies when the clean-pass completion gate
   is reached.
 - `ReviewAfterLessonsLearnedCommit` is captured when an eligible
-  lessons-learned analysis starts. The default `$false` makes an accepted
-  lessons-learned solution the final cycle. `$true` requires normal clean
+  lessons-learned analysis starts. The default `false` makes an accepted
+  lessons-learned solution the final cycle. `true` requires normal clean
   native reviews after a real commit; accepted no-op solutions still complete
   directly.
 - `MaxFixAttempts` applies before the next Fixer call. Reaching it preserves the
@@ -120,26 +156,27 @@ Critic feedback is durable run context, not a replacement for
 it received, preventing reuse of a cached decision predating new feedback.
 Critiques do not consume `MaxReviewCycles` or reset clean passes.
 
-Operator `-RequestCritic` requests are independent of `CriticStartAfterReviews`,
+Operator `reviewloop critic` requests are independent of `CriticStartAfterReviews`,
 including zero. They share a call with an automatic critique due at the same
 boundary and never rewrite this setting or bypass the invocation review budget.
 
 Other settings remain fixed for an active invocation. In particular, changing
 `Name`, `RepositoryPath`, `ReviewBase`, or `LogRoot` changes new-run identity.
 An existing checkpoint retains its recorded review-base setting and resolved
-revision when `-ReviewBase` is omitted; use `-NewRun` to apply a changed profile
+revision when `--review-base` is omitted; use `--new` to apply a changed profile
 base immediately.
 
 `ReviewerInstructions` is also fixed for the invocation and participates in
-the execution fingerprint. `-ReviewerInstructions <text>` overrides the profile
+the execution fingerprint. `--reviewer-instructions <text>` overrides the profile
 when explicitly bound; an explicitly empty value disables the profile value.
-The same override must be passed again when resuming. A shadowed profile value
+Repeat the same override when resuming with `run`. A shadowed profile value
 does not affect the fingerprint. The instruction text is not written to the
-terminal or checkpoint; only its effect on the execution fingerprint is kept.
+terminal or checkpoint. The private launch index retains the arguments needed
+for `resume` and `release`.
 
 ## Shared task context
 
-`-TaskContext <text>` optionally supplies the original assignment to all working
+`--task-context <text>` optionally supplies the original assignment to all working
 roles. It is a CLI input, not a profile setting. A new run without it asks the
 Architect to reconstruct the goal from repository evidence. The raw text and
 clarified goal are persisted with architecture work in the run checkpoint.
@@ -163,10 +200,8 @@ Model-selected targeted tests fail safely when they change the repository by
 default. Repositories whose test tooling has disposable file side effects may
 opt into restoring every regular change made during the targeted-test window:
 
-```powershell
-TargetedTestRepositoryChanges = @{
-    Mode = 'RestoreAll'
-}
+```toml
+TargetedTestRepositoryChanges = { Mode = 'RestoreAll' }
 ```
 
 Only `Fail` and `RestoreAll` are supported here, so no path pattern has to be
@@ -187,19 +222,16 @@ before rerunning the targeted test.
 
 Every gate has a display name, an executable, and an argument array:
 
-```powershell
-HostGates = @(
-    @{
-        Name = 'Unit tests'
-        FilePath = 'dotnet'
-        Arguments = @('test', '.\tests\Project.Tests.csproj', '--no-restore')
-    }
-    @{
-        Name = 'Git diff check'
-        FilePath = 'git'
-        Arguments = @('diff', '--check')
-    }
-)
+```toml
+[[HostGates]]
+Name = 'Unit tests'
+FilePath = 'dotnet'
+Arguments = ['test', './tests/Project.Tests.csproj', '--no-restore']
+
+[[HostGates]]
+Name = 'Git diff check'
+FilePath = 'git'
+Arguments = ['diff', '--check']
 ```
 
 Executables may be normal commands or repository wrappers. Relative executable
@@ -210,18 +242,15 @@ Repository changes made by a gate fail safely by default. A gate may opt into
 restoring known disposable side effects without changing the reviewed
 repository:
 
-```powershell
-@{
-    Name = 'Generator tests'
-    FilePath = 'dotnet'
-    Arguments = @('test', '.\tests\Generator.Tests.csproj')
-    RepositoryChanges = @{
-        Mode = 'RestoreMatching'
-        PathRegex = @(
-            '^Source/Framework/PrimeFact5\.SourceGenerator/packages\.lock\.json$'
-        )
-    }
-}
+```toml
+[[HostGates]]
+Name = 'Generator tests'
+FilePath = 'dotnet'
+Arguments = ['test', './tests/Generator.Tests.csproj']
+
+[HostGates.RepositoryChanges]
+Mode = 'RestoreMatching'
+PathRegex = ['^src/Generator/packages\.lock\.json$']
 ```
 
 `RepositoryChanges` supports three modes:
@@ -270,15 +299,15 @@ new run starts and remains pinned in that run's checkpoint.
 
 Set a concrete Git revision to disable automatic detection:
 
-```powershell
+```toml
 ReviewBase = 'origin/feature-parent'
 ```
 
 The command line can override either form without editing the profile:
 
-```powershell
-.\codex-review-loop.ps1 C:\dev\Project -ReviewBase origin/feature-parent
-.\codex-review-loop.ps1 C:\dev\Project -ReviewBase Auto
+```text
+reviewloop run --repo /project --review-base origin/feature-parent
+reviewloop run --repo /project --review-base Auto
 ```
 
 `Auto` is case-insensitive and reserved. A branch literally named `Auto` can
@@ -291,7 +320,7 @@ integration point.
 
 A new run uses the first configured selector in this order.
 
-1. `-ModelTier Auto|Economy|Balanced|Quality`
+1. `--model-tier Auto|Economy|Balanced|Quality`
 2. The profile's `ModelTier` setting
 3. `CODEX_REVIEW_LOOP_MODEL_TIER` in the process or Windows user environment
 4. `Auto`
@@ -312,10 +341,10 @@ the reason and uses Economy. Quality is an explicit choice.
 New profiles inherit the selected tier. To pin an individual role, set its
 `Model` ID and `Thinking` level in `RoleOverrides`.
 
-```powershell
-RoleOverrides = @{
-    Fixer = @{ Model = 'gpt-6.1-sol'; Thinking = 'high' }
-}
+```toml
+[RoleOverrides.Fixer]
+Model = 'gpt-6.1-sol'
+Thinking = 'high'
 ```
 
 On new runs, matching former defaults in a legacy `Roles` block inherit the
@@ -324,12 +353,11 @@ that matches a former default. The profile file remains unchanged.
 
 A new run checks model and reasoning availability through the local Codex CLI
 and logs the effective settings. The checkpoint keeps the resolved tier and
-its role defaults across resume. A different tier requires `-NewRun`. Existing
-checkpoints without a tier keep their legacy profile behavior. Explicit role
+its role defaults across resume. A different tier requires `--new`. Explicit role
 overrides are live for future calls. Interrupted calls retain their saved
 model and reasoning.
 
-`-Speed standard|fast` controls the service tier without changing models or
+`--speed standard|fast` controls the service tier without changing models or
 reasoning levels. When resuming, omitting the parameter inherits the speed from
 the checkpoint. Passing it explicitly changes the speed for subsequent role
 and thread-resume calls while retaining the same checkpoint and ledger.
@@ -339,6 +367,6 @@ the `Fixer` configuration when `Fixer` is absent. Old `Verifier` and
 `FindingVerifier` entries are ignored alongside removed judge, confirmation,
 veto, and tie-break entries. The periodic advisory `Critic` is an active role.
 
-Tool, prompt, schema, and execution-affecting profile settings are
-fingerprinted. If they change between invocations, completed model work is
-requalified before any commit. The live settings described above are excluded.
+The execution fingerprint includes the program, prompts, schemas, effective
+review inputs and fixed profile settings. Resume rejects an incompatible
+checkpoint. The live settings described above are excluded.

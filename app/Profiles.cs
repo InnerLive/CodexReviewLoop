@@ -1,5 +1,5 @@
 using System.Collections;
-using System.Management.Automation;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Tomlyn;
@@ -7,23 +7,16 @@ using Tomlyn.Model;
 
 namespace ReviewLoop;
 
-public static class Profiles
+internal static class Profiles
 {
     // Keep case-insensitive lookup in one place. TOML itself allows keys which
     // differ only by case. Silently overwriting one would be unsafe for gates.
     static object ConvertValue(object? value)
     {
-        if (value is PSObject ps) return ConvertValue(ps.BaseObject);
         if (value is TomlTable table)
         {
             var result = new Hashtable(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, item) in table) result.Add(key, ConvertValue(item));
-            return result;
-        }
-        if (value is IDictionary dict)
-        {
-            var result = new Hashtable(StringComparer.OrdinalIgnoreCase);
-            foreach (DictionaryEntry pair in dict) result.Add((string)pair.Key, ConvertValue(pair.Value));
             return result;
         }
         return value switch
@@ -38,7 +31,12 @@ public static class Profiles
     {
         if (!path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Expected a TOML profile.");
-        var result = (Hashtable)ConvertValue(TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path)));
+        return Parse(File.ReadAllText(path, new System.Text.UTF8Encoding(false, true)));
+    }
+
+    static Hashtable Parse(string text)
+    {
+        var result = (Hashtable)ConvertValue(TomlSerializer.Deserialize<TomlTable>(text));
         foreach (string key in result.Keys)
             if (!Known.Contains(key, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Unsupported profile key '{key}'.");
@@ -53,47 +51,62 @@ public static class Profiles
         "ModelTier", "Roles", "RoleOverrides"
     ];
 
-    static string Literal(object value) => value switch
+    // Let Tomlyn quote strings and encode Unicode scalars. JSON surrogate-pair
+    // escapes would produce invalid TOML for characters beyond the BMP.
+    static object ForToml(object value)
     {
-        Hashtable map => "{ " + string.Join(", ", map.Keys.Cast<string>().Order(StringComparer.Ordinal)
-            .Select(k => JsonSerializer.Serialize(k) + " = " + Literal(map[k]!))) + " }",
-        object[] list => "[" + string.Join(", ", list.Select(Literal)) + "]",
-        _ => JsonSerializer.Serialize(value)
-    };
+        if (value is Hashtable map)
+        {
+            var table = new TomlTable();
+            foreach (var key in map.Keys.Cast<string>().Order(StringComparer.Ordinal))
+                table.Add(key, ForToml(map[key]!));
+            return table;
+        }
+        if (value is object[] list)
+        {
+            var array = new TomlArray();
+            foreach (var item in list) array.Add(ForToml(item));
+            return array;
+        }
+        return value is int n ? (long)n : value;
+    }
 
-    static void WriteNew(string path, Hashtable values, Action<string> validate)
+    static void WriteNew(string path, Hashtable values)
     {
         path = Path.GetFullPath(path);
         if (!path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Profile destination must end in .toml");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".toml";
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             string[] lines = [
                 "# ReviewLoop project profile. ReviewBase is pinned on first use.",
-                "# Clean passes count on unchanged HEAD. MaxReviewCycles applies to one invocation.",
+                "# Optional model tier for new runs: Auto, Economy, Balanced or Quality.",
+                "# Recommended: 2-3 clean passes on unchanged HEAD and 6-30 review cycles per invocation.",
+                "# Recommended: 2-5 fixer calls before re-reviewing the retained candidate.",
                 "# InactivityTimeoutMinutes limits silence. Set to 0 to disable.",
-                "# Each host gate runs before commit. File mutations fail unless explicitly permitted.",
-                .. values.Keys.Cast<string>().OrderBy(k => Array.FindIndex(Known, x => x.Equals(k, StringComparison.OrdinalIgnoreCase)))
-                    .Select(k => JsonSerializer.Serialize(k) + " = " + Literal(values[k]!))
+                "# Host gates run before commit. File mutations fail by default.",
+                "# RestoreMatching needs PathRegex. RestoreAll assumes exclusive repository use.",
+                TomlSerializer.Serialize((TomlTable)ForToml(values))
             ];
             File.WriteAllLines(temporary, lines);
-            var parsed = Read(temporary);
+            var parsed = Parse(File.ReadAllText(temporary));
             if (!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(values), JsonSerializer.SerializeToNode(parsed)))
                 throw new InvalidDataException("Import changed a value. No profile has been installed.");
-            validate(temporary);
+            _ = new Configuration(path, parsed, null);
             File.Move(temporary, path, false);
         }
         finally { File.Delete(temporary); }
     }
 
-    internal static void Import(Engine engine, string source, string destination, string? originalRoot)
+    internal static void Import(string source, string destination, string? originalRoot = null)
     {
         if (!source.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected a .psd1 input.");
-        var values = (Hashtable)ConvertValue(engine.DataFile(Path.GetFullPath(source)));
-        if (values["LogRoot"] is string log && !Path.IsPathRooted(Environment.ExpandEnvironmentVariables(log)))
+        var values = LegacyProfile.Read(source);
+        if (values["LogRoot"] is string log && !string.IsNullOrWhiteSpace(log) &&
+            !Path.IsPathRooted(Environment.ExpandEnvironmentVariables(log)))
         {
             var directory = Directory.GetParent(Path.GetFullPath(source))!;
             if (originalRoot != null) directory = new DirectoryInfo(originalRoot);
@@ -101,9 +114,10 @@ public static class Profiles
                 directory = directory.Parent!;
             else if (!File.Exists(Path.Combine(directory.FullName, "CodexReviewLoop.psm1")))
                 throw new InvalidDataException("Relative LogRoot needs the original tool directory. Pass --from-root PATH.");
+            if (!OperatingSystem.IsWindows()) log = log.Replace('\\', '/');
             values["LogRoot"] = Path.GetFullPath(Environment.ExpandEnvironmentVariables(log), directory.FullName);
         }
-        WriteNew(destination, values, engine.Validate);
+        WriteNew(destination, values);
     }
 
     // Installation-local profiles can live outside the reviewed repository.
@@ -122,28 +136,61 @@ public static class Profiles
         return installed["executablePath"] == null ? installed["repositoryPath"]?.ToString() : null;
     }
 
-    static void CheckLegacyProfiles(Engine engine, string repo)
+    internal static string Root(string path) => new Repository(Path.GetFullPath(Environment.ExpandEnvironmentVariables(path))).Root;
+
+    internal static bool MatchesRepository(string configured, string repo)
     {
-        foreach (var root in new[] { LegacyRoot(), AppContext.BaseDirectory, Runs.Home }.Distinct())
+        var expanded = Environment.ExpandEnvironmentVariables(configured);
+        return Path.IsPathFullyQualified(expanded) && Directory.Exists(expanded) && Runs.Same(Root(expanded), repo);
+    }
+
+    static void CheckLegacyProfiles(string repo, string home)
+    {
+        foreach (var root in new[] { Runs.Same(home, Runs.Home) ? LegacyRoot() : null, AppContext.BaseDirectory, home }.Distinct())
         {
             if (string.IsNullOrEmpty(root)) continue;
             var old = Path.Combine(root, "profiles");
             if (!Directory.Exists(old)) continue;
             foreach (var file in Directory.EnumerateFiles(old, "*.psd1"))
             {
-                var data = (IDictionary)engine.DataFile(file);
-                if (data["RepositoryPath"] is not string path) continue;
-                var expanded = Environment.ExpandEnvironmentVariables(path);
-                if (!Path.IsPathFullyQualified(expanded) || !Directory.Exists(expanded)) continue;
-                if (Runs.Same(engine.Root(expanded), repo))
+                if (LegacyProfile.Read(file)["RepositoryPath"] is string path && MatchesRepository(path, repo))
                     throw new InvalidDataException($"Existing project profile {file} needs conversion. Use reviewloop migrate before starting.");
             }
         }
     }
 
-    internal static string Resolve(Engine engine, string repo, string? requested, bool existingOnly)
+    static string? FindProfile(string directory, string repo)
     {
-        string profiles = Path.Combine(Runs.Home, "profiles");
+        string? match = null;
+        foreach (string file in Directory.EnumerateFiles(directory, "*.toml"))
+        {
+            if (Read(file)["RepositoryPath"] is not string path || !MatchesRepository(path, repo)) continue;
+            if (match != null)
+                throw new InvalidDataException($"Multiple profiles belong to '{repo}'. Choose one with --config.");
+            match = file;
+        }
+        return match;
+    }
+
+    static string NextProfile(string directory, string name)
+    {
+        var stem = Regex.Replace(name, "[^A-Za-z0-9._-]+", "-").Trim('-', '.', '_');
+        if (stem.Length == 0) stem = "repository";
+        var pattern = new Regex("^" + Regex.Escape(stem) + @"-(\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Directory.CreateDirectory(directory);
+        long next = 1;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.toml"))
+        {
+            var match = pattern.Match(Path.GetFileNameWithoutExtension(file));
+            if (match.Success) next = Math.Max(next, checked(long.Parse(match.Groups[1].Value) + 1));
+        }
+        return Path.Combine(directory, $"{stem}-{next:D3}.toml");
+    }
+
+    internal static string Resolve(string repo, string? requested, bool existingOnly, string? home = null)
+    {
+        home ??= Runs.Home;
+        string profiles = Path.Combine(home, "profiles");
         if (requested is null)
         {
             foreach (string stem in new[] { ".codex-review-loop", Path.Combine(".codex", "review-loop") })
@@ -152,13 +199,10 @@ public static class Profiles
                 if (File.Exists(local + ".toml")) return local + ".toml";
                 if (File.Exists(local + ".psd1")) throw new InvalidDataException($"Migrate {local}.psd1 before starting.");
             }
-            if (Directory.Exists(profiles))
-            {
-                var match = engine.FindProfile(profiles, repo);
-                if (match.Length != 0) return match;
-            }
-            CheckLegacyProfiles(engine, repo);
-            requested = engine.NextProfile(profiles, new DirectoryInfo(repo).Name);
+            if (Directory.Exists(profiles) && FindProfile(profiles, repo) is { } match) return match;
+            CheckLegacyProfiles(repo, home);
+            if (existingOnly) throw new FileNotFoundException("Missing profile for recovery.");
+            requested = NextProfile(profiles, new DirectoryInfo(repo).Name);
         }
         string path = Path.GetFullPath(requested);
         if (!path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase))
@@ -173,13 +217,13 @@ public static class Profiles
         gates.Add(new Hashtable { ["Name"]="Git diff check", ["FilePath"]="git", ["Arguments"]=new[] {"diff","--check"} });
         WriteNew(path, new Hashtable {
             ["Name"]=new DirectoryInfo(repo).Name, ["RepositoryPath"]=repo, ["ReviewBase"]="Auto",
-            ["LogRoot"]=Path.Combine(Runs.Home, "runs"), ["HostGates"]=gates.ToArray(),
+            ["LogRoot"]=Path.Combine(home, "runs"), ["HostGates"]=gates.ToArray(),
             ["ReviewerInstructions"]="", ["CleanPassesRequired"]=2, ["MaxReviewCycles"]=12,
             ["MaxFixAttempts"]=2, ["CriticStartAfterReviews"]=5, ["LessonsLearnedCommitThreshold"]=6,
             ["ReviewAfterLessonsLearnedCommit"]=false, ["InactivityTimeoutMinutes"]=30, ["AutoCommit"]=true,
             ["TargetedTestRepositoryChanges"]=new Hashtable { ["Mode"]="Fail" }, ["CommitMessagePrefix"]="Review-Loop",
             ["RoleOverrides"]=new Hashtable()
-        }, engine.Validate);
+        });
         return path;
     }
 }
