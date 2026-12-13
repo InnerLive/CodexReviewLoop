@@ -8,23 +8,30 @@ the process until the required reviews are clean. A Critic helps the roles
 improve their working practices; longer runs can also turn lessons learned
 into useful project guidance.
 
-## Set up once
+## Try the .NET package
 
-You need Windows, PowerShell 7, Git, and an installed Codex CLI that you have
-signed in to. GPT-6.2 model tiers require Codex CLI 0.166.0 or later and access
-to the selected models.
+Keep the published directory together. Put it on your PATH or invoke the
+executable by absolute path. You need Git, the installed and signed-in Codex
+CLI, and the tools your project's checks use. The package includes its .NET
+runtime and PowerShell engine. A PowerShell script launcher or project gate
+can still require an external `pwsh`.
 
-Clone this repository wherever you want to keep it, open PowerShell in that
-folder, and run:
-
-```powershell
-pwsh -File .\install-skills.ps1
+```text
+reviewloop --help
+reviewloop install
+reviewloop ui
 ```
 
-This installs both skills and remembers the main ReviewLoop repository folder,
-even when the installer is started from a temporary development worktree.
-Keep that folder available. After updating or moving it, run the installer
-again. Restart Codex if the skills do not appear.
+Installation is optional. It updates the two bundled agent skills and binds
+them to this executable. Repeat after moving the package. Start a review only
+on a trusted dedicated branch. From that project's directory use
+`reviewloop run --repo .`.
+
+**Version boundary.** Finish existing runs with their original installation.
+Convert existing project profiles once before starting a new run. Read the
+[package guide](docs/package.md) for builds, profile migration, supervision and
+pause ownership. The [verification record](docs/parity/README.md) tracks the
+scope of the port and outstanding platform evidence.
 
 ## Use it naturally
 
@@ -61,7 +68,7 @@ your goals, keep solutions as small as they can reasonably be, and avoid
 unnecessary work. Install them with:
 
 ```powershell
-pwsh -File .\install-working-agreements.ps1
+reviewloop install-agreements
 ```
 
 The installer preserves your other instructions. Read the
@@ -74,11 +81,8 @@ The installer preserves your other instructions. Read the
 - [Running, resuming, and troubleshooting](docs/operations.md)
 - [How Codex discovers skills](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
-For direct command-line use:
-
-```powershell
-pwsh -File .\codex-review-loop.ps1 -Help
-```
+For the PowerShell source harness, use `pwsh -File ./codex-review-loop.ps1 -Help`.
+The harness exercises the same module as the packaged application.
 
 ## License
 

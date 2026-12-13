@@ -2,6 +2,9 @@
 
 [Back to the README](../README.md)
 
+For the .NET executable use the [package commands and pause rules](package.md).
+The PowerShell examples below describe the source harness and shared behavior.
+
 Loop-owned process starts are checked against the [Windows command-line limit](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw):
 32,767 UTF-16 characters, including the quoted executable, Windows argument
 quoting and final NUL. An overlong command fails before starting. This check does

@@ -2,7 +2,8 @@
 
 [Back to the README](../README.md)
 
-Configuration is stored in a PowerShell data file (`.psd1`). A profile binds
+The [.NET package](package.md) uses TOML. This reference describes settings
+shared with the PowerShell source harness and uses its PSD1 notation. A profile binds
 the review base, logs, quality gates, and Codex roles to a repository.
 
 ## Profile discovery
