@@ -106,7 +106,7 @@ function Test-ParallelSupervision {
 
 function Get-FixtureRun {
     $items = Invoke-FixtureCommand list | ConvertFrom-Json -NoEnumerate
-    if ($items -isnot [array] -or $items.Count -ne 1 -or $items[0].repo -ne $repo -or
+    if ($items -isnot [array] -or $items.Count -ne 1 -or $items[0].repo -ne $canonicalRepo -or
         $items[0].id -isnot [string] -or -not $items[0].id -or -not $items[0].root) {
         throw 'Expected exactly one registered run for the isolated repository.'
     }
@@ -116,6 +116,8 @@ function Get-FixtureRun {
 try {
     [void][IO.Directory]::CreateDirectory($repo)
     Invoke-FixtureGit init -q -b supervision | Out-Null
+    # macOS temp paths may start with /var, while Git resolves /private/var.
+    $canonicalRepo = [IO.Path]::GetFullPath((Invoke-FixtureGit rev-parse --show-toplevel))
     Invoke-FixtureGit config user.email supervision@example.invalid | Out-Null
     Invoke-FixtureGit config user.name Supervision | Out-Null
     Set-Content -LiteralPath (Join-Path $repo 'README.txt') -Value original

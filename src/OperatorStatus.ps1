@@ -97,7 +97,11 @@ function Get-ReviewLoopRepositoryLeaseStatus {
             return 'free'
         }
         catch [IO.IOException] {
-            if (($_.Exception.HResult -band 0xffff) -in @(32,33)) { return 'held' }
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            # FileShare.None conflicts map to sharing violations on Windows
+            # and EAGAIN/EWOULDBLOCK from the nonblocking file lock on Unix.
+            if (($IsWindows -and $code -in @(32,33)) -or
+                ($IsLinux -and $code -eq 11) -or ($IsMacOS -and $code -eq 35)) { return 'held' }
         }
     }
     catch { } # An unavailable probe is not evidence of process activity or release.

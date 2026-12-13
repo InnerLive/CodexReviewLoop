@@ -9,7 +9,7 @@ namespace ReviewLoop;
 // never interpolate user text into scripts. All model traffic stays in Cli.ps1.
 internal sealed class Engine : IDisposable
 {
-    readonly Runspace space = RunspaceFactory.CreateRunspace();
+    readonly Runspace space;
     readonly bool monitor;
     readonly bool worker;
 
@@ -17,6 +17,12 @@ internal sealed class Engine : IDisposable
     {
         this.monitor = monitor;
         worker = session != null;
+        var initial = InitialSessionState.CreateDefault();
+        // Local package scripts must work on a fresh Windows host. Do not
+        // change persistent machine/user settings or trust remote scripts.
+        if (OperatingSystem.IsWindows())
+            initial.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
+        space = RunspaceFactory.CreateRunspace(initial);
         space.Open();
         space.SessionStateProxy.SetVariable("ReviewLoopSession", session);
         space.SessionStateProxy.SetVariable("ErrorActionPreference", ActionPreference.Stop);
