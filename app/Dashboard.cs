@@ -23,6 +23,8 @@ internal static class Dashboard
             server.Limits.MaxRequestBodySize = 32768;
         });
         await using var app = builder.Build();
+        var ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        int redeemed = 0;
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         string address = "";
         static bool Match(string? input, string expected) => input?.Length == expected.Length &&
@@ -55,7 +57,8 @@ internal static class Dashboard
         });
         app.MapPost("/open", async (HttpRequest request) =>
         {
-            if (!request.HasFormContentType || !Match((await request.ReadFormAsync())["key"], key))
+            if (!request.HasFormContentType || !Match((await request.ReadFormAsync())["key"], ticket)
+                || Interlocked.Exchange(ref redeemed, 1) != 0)
                 return Results.StatusCode(403);
             var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
             request.HttpContext.Response.Headers["Content-Security-Policy"] =
@@ -72,7 +75,17 @@ internal static class Dashboard
         }
         app.MapGet("/api/runs", () => Runs.List().OrderByDescending(r => r.Updated).ToArray());
         app.MapGet("/api/run/{id}", (string id) => Detail(Runs.Get(id)));
-        app.MapGet("/api/run/{id}/diff", async (string id) => new { text = await Diff(Runs.Get(id)) });
+        using var reader = new Engine();
+        app.MapGet("/api/run/{id}/pending", (string id) =>
+        {
+            lock (reader)
+            {
+                var requests = reader.Status(Runs.Get(id))["Requests"]!;
+                Safe.Clean(requests);
+                return Results.Json(requests);
+            }
+        });
+        app.MapGet("/api/run/{id}/diff", (string id, int? offset) => Diff(Runs.Get(id), offset ?? 0));
         app.MapGet("/api/run/{id}/files/{index:int}", (string id, int index, int? offset) =>
         {
             var file = Files(Runs.Get(id)).ElementAt(index);
@@ -104,7 +117,7 @@ internal static class Dashboard
         try
         {
             await File.WriteAllTextAsync(launcher,
-                $"<!doctype html><meta name=referrer content=no-referrer><form method=post action='{address}/open'><input type=hidden name=key value='{key}'><button>Open ReviewLoop</button></form><script>document.forms[0].submit()</script>");
+                $"<!doctype html><meta name=referrer content=no-referrer><form method=post action='{address}/open'><input type=hidden name=key value='{ticket}'><button>Open ReviewLoop</button></form><script>document.forms[0].submit()</script>");
             Console.WriteLine($"ReviewLoop · {address}\nOpen this private file in your browser: {launcher}\nCtrl+C closes the dashboard only.");
             if (open)
             {
@@ -154,8 +167,9 @@ internal static class Dashboard
         return new { text = page.ToString(), next = reader.EndOfStream ? -1 : position };
     }
 
-    static async Task<string> Diff(Run run)
+    static async Task<object> Diff(Run run, int offset)
     {
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
         var hash = Runs.Read(Runs.Load(run.Id).Path)["ReviewBaseCommit"]?.ToString();
         if (hash?.Length is not (40 or 64) || !hash.All(char.IsAsciiHexDigit))
             throw new InvalidDataException("Invalid review base.");
@@ -172,15 +186,18 @@ internal static class Dashboard
         {
             var errors = process.StandardError.ReadToEndAsync(timeout.Token);
             var result = new StringBuilder();
+            int position = 0;
             while (await process.StandardOutput.ReadLineAsync(timeout.Token) is { } line)
             {
-                if (result.Length > 500000) return result + "\nPreview truncated. Inspect the remaining diff locally.";
+                if (position < offset) { position++; continue; }
+                if (result.Length >= 48000) return new { text = result.ToString(), next = position };
                 result.AppendLine(Safe.Text(line));
+                position++;
             }
             await process.WaitForExitAsync(timeout.Token);
             await errors;
             if (process.ExitCode != 0) throw new IOException("Diff unavailable.");
-            return result.ToString();
+            return new { text = result.ToString(), next = -1 };
         }
         finally { if (!process.HasExited) process.Kill(true); }
     }

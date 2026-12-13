@@ -106,6 +106,41 @@ public static class Profiles
         WriteNew(destination, values, engine.Validate);
     }
 
+    // Installation-local profiles can live outside the reviewed repository.
+    // Never replace a known binding with an automatically generated policy.
+    internal static string? LegacyRoot()
+    {
+        var root = Environment.GetEnvironmentVariable("REVIEWLOOP_LEGACY_ROOT");
+        if (!string.IsNullOrEmpty(root)) return Path.GetFullPath(root);
+        var remembered = Path.Combine(Runs.Home, "legacy-root.txt");
+        if (File.Exists(remembered)) return File.ReadAllText(remembered).Trim();
+        if (Environment.GetEnvironmentVariable("REVIEWLOOP_HOME") != null) return null;
+        var binding = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".agents", "skills", "review-loop", "installation.json");
+        if (!File.Exists(binding)) return null;
+        var installed = Runs.Read(binding);
+        return installed["executablePath"] == null ? installed["repositoryPath"]?.ToString() : null;
+    }
+
+    static void CheckLegacyProfiles(Engine engine, string repo)
+    {
+        foreach (var root in new[] { LegacyRoot(), AppContext.BaseDirectory, Runs.Home }.Distinct())
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            var old = Path.Combine(root, "profiles");
+            if (!Directory.Exists(old)) continue;
+            foreach (var file in Directory.EnumerateFiles(old, "*.psd1"))
+            {
+                var data = (IDictionary)engine.DataFile(file);
+                if (data["RepositoryPath"] is not string path) continue;
+                var expanded = Environment.ExpandEnvironmentVariables(path);
+                if (!Path.IsPathFullyQualified(expanded) || !Directory.Exists(expanded)) continue;
+                if (Runs.Same(engine.Root(expanded), repo))
+                    throw new InvalidDataException($"Existing project profile {file} needs conversion. Use reviewloop migrate before starting.");
+            }
+        }
+    }
+
     internal static string Resolve(Engine engine, string repo, string? requested, bool existingOnly)
     {
         string profiles = Path.Combine(Runs.Home, "profiles");
@@ -122,6 +157,7 @@ public static class Profiles
                 var match = engine.FindProfile(profiles, repo);
                 if (match.Length != 0) return match;
             }
+            CheckLegacyProfiles(engine, repo);
             requested = engine.NextProfile(profiles, new DirectoryInfo(repo).Name);
         }
         string path = Path.GetFullPath(requested);

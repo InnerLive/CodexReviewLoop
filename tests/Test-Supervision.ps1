@@ -6,8 +6,8 @@ param([Parameter(Mandatory)][string]$Executable, [switch]$Browser)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
-$git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
-$pwsh = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
+$git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+$pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
 $fake = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'FakeCodex.ps1')).Path
 $fixture = [IO.Directory]::CreateTempSubdirectory('reviewloop-supervision-').FullName
 $repo = Join-Path $fixture 'test repo'
@@ -18,7 +18,8 @@ $calls = Join-Path $fixture 'calls.jsonl'
 $marker = Join-Path $fixture 'tests.txt'
 
 function Invoke-FixtureCommand {
-    param([string[]]$Arguments, [string]$Program = $Executable, [int[]]$Expected = 0, [scriptblock]$AtTest)
+    param([string[]]$Arguments, [string]$Program = $Executable, [int[]]$Expected = 0, [scriptblock]$AtTest,
+        [string]$SignalPath = $marker)
     $info = [Diagnostics.ProcessStartInfo]::new($Program)
     $info.WorkingDirectory = $fixture
     $info.CreateNoWindow = $true
@@ -33,7 +34,9 @@ function Invoke-FixtureCommand {
         }
     }
     # Even a release that loses the saved --codex-path must never discover a real Codex installation.
-    $info.Environment['PATH'] = @((Split-Path $git), (Split-Path $pwsh), "$env:SystemRoot\System32") -join ';'
+    $paths = @((Split-Path $git), (Split-Path $pwsh))
+    if ($IsWindows) { $paths += "$env:SystemRoot\System32" }
+    $info.Environment['PATH'] = $paths -join [IO.Path]::PathSeparator
     $info.Environment['GIT_CONFIG_NOSYSTEM'] = '1'
     $info.Environment['GIT_CONFIG_GLOBAL'] = Join-Path $fixture 'empty.gitconfig'
     $info.Environment['REVIEWLOOP_HOME'] = Join-Path $fixture 'home'
@@ -46,7 +49,7 @@ function Invoke-FixtureCommand {
         $stderr = $child.StandardError.ReadToEndAsync()
         if ($AtTest) {
             $timer = [Diagnostics.Stopwatch]::StartNew()
-            while (-not [IO.File]::Exists($marker) -and -not $child.WaitForExit(100)) {
+            while (-not [IO.File]::Exists($SignalPath) -and -not $child.WaitForExit(100)) {
                 if ($timer.Elapsed.TotalSeconds -gt 90) { throw 'Targeted test did not start.' }
             }
             if (-not $child.HasExited) { & $AtTest }
@@ -67,6 +70,38 @@ function Invoke-FixtureCommand {
 
 function Invoke-FixtureGit {
     Invoke-FixtureCommand -Program $git -Arguments (@('-C', $repo) + $args)
+}
+
+function Test-ParallelSupervision {
+    # Keep A in its own gate while B is waiting for its targeted test. Only B
+    # receives a request. Separate fake plans and logs make cross-talk visible.
+    $control = Join-Path $fixture 'control repo'
+    $controlConfig = Join-Path $fixture 'control.toml'
+    $calls = Join-Path $fixture 'control-calls.jsonl'
+    $plans = Join-Path $fixture 'control-plan.json'
+    $controlGate = Join-Path $fixture 'control-gate.ps1'
+    $signal = Join-Path $fixture 'control-started'
+    $controlDone = Join-Path $fixture 'control-done'
+    Invoke-FixtureCommand @('clone','-q','--no-local',$repo,$control) -Program $git | Out-Null
+    (Get-Content -Raw -LiteralPath $test).Replace('tests.txt','control-started').Replace("'continue'","'control-done'") |
+        Set-Content -LiteralPath $controlGate
+    '[{"result":"No findings."}]' | Set-Content -LiteralPath $plans
+    $data = (Get-Content -Raw -LiteralPath $profile).Replace($repo,$control).Replace($gate,$controlGate)
+    $controlProfile = Join-Path $fixture 'control.psd1'
+    $data | Set-Content -LiteralPath $controlProfile
+    Invoke-FixtureCommand @('migrate',$controlProfile,$controlConfig) | Out-Null
+    $options = @('run','--repo',$control,'--config',$controlConfig,'--codex-path',$fake,
+        '--json','--heartbeat-seconds','0','--model-tier','Balanced')
+    $result = Invoke-FixtureCommand $options -SignalPath $signal -AtTest {
+        node (Join-Path $PSScriptRoot 'dashboard.cjs') $Executable (Join-Path $fixture 'home')
+        if ($LASTEXITCODE) { throw 'Browser supervision failed.' }
+        Set-Content -LiteralPath $controlDone -Value ready
+    } | ConvertFrom-Json
+    $checkpoint = Get-Content -Raw -LiteralPath $result.StatePath | ConvertFrom-Json
+    if ($result.Status -ne 'completed' -or $checkpoint.Operator.Requests.Count -ne 0 -or
+        $checkpoint.RepoPath -ne $control -or !(Test-Path -LiteralPath $signal)) {
+        throw 'Control run received an intervention or did not complete its own gate.'
+    }
 }
 
 function Get-FixtureRun {
@@ -134,15 +169,15 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
     $run = @('run','--repo',$repo,'--config',$config,'--codex-path',$fake,'--json',
         '--heartbeat-seconds','0','--model-tier','Balanced')
     $started = @{}
-    $halt = Invoke-FixtureCommand $run -Expected 5 -AtTest {
+    $supervised = if ($Browser) { @($run | Where-Object { $_ -ne '--json' }) } else { $run }
+    $output = Invoke-FixtureCommand $supervised -Expected 5 -AtTest {
         $started.Run = Get-FixtureRun
         $id = $started.Run.id
         Invoke-FixtureCommand @('message',$id,'Reviewer','REVIEWER_OBSERVATION') | Out-Null
         Invoke-FixtureCommand @('reassess',$id,'ARCHITECT_OBSERVATION') | Out-Null
         Invoke-FixtureCommand @('critic',$id,'CRITIC_OBSERVATION') | Out-Null
         if ($Browser) {
-            node (Join-Path $PSScriptRoot 'dashboard.cjs') $Executable (Join-Path $fixture 'home')
-            if ($LASTEXITCODE) { throw 'Browser supervision failed.' }
+            Test-ParallelSupervision
         } else {
             Invoke-FixtureCommand @('pause',$id,'BeforeCommit','Inspect the accepted patch','--user') | Out-Null
         }
@@ -151,13 +186,20 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
             throw 'Live status did not show all four interventions under the active lease.'
         }
         Set-Content -LiteralPath (Join-Path $fixture 'continue') -Value ready
-    } | ConvertFrom-Json
+    }
+    if ($Browser) {
+        if ($output -notmatch 'Operator: .*published.*REVIEWER_OBSERVATION' -or
+            $output -notmatch 'Operator: .*Inspect the accepted patch') {
+            throw 'The supervising agent did not see publication and the browser intervention in normal output.'
+        }
+    } else { $halt = $output | ConvertFrom-Json }
 
     $id = $started.Run.id
     $paused = Get-FixtureRun
     $pauseId = $paused.pauseId
     $snapshot = Invoke-FixtureCommand @('status',$id) | ConvertFrom-Json
-    if ($halt.Status -ne 'paused' -or $halt.RunRoot -ne $started.Run.root -or
+    if ((!$Browser -and ($halt.Status -ne 'paused' -or $halt.RunRoot -ne $started.Run.root)) -or
+        $snapshot.Saved.Status -ne 'paused' -or $snapshot.Saved.Pause.UserPauseId -ne $pauseId -or
         $paused.id -cne $id -or -not $pauseId -or $paused.status -ne 'paused' -or $paused.stage -ne 'verified' -or
         $snapshot.Saved.Pause.At -ne 'BeforeCommit' -or $snapshot.Observed.RepositoryLease -ne 'free' -or
         (Invoke-FixtureGit rev-parse HEAD) -ne $before -or (Invoke-FixtureGit diff --name-only) -ne 'README.txt' -or
@@ -178,10 +220,13 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
         throw 'An ordinary resume or wrong pause identifier advanced the protected run.'
     }
 
-    $released = Invoke-FixtureCommand @('release',$id,$pauseId) | ConvertFrom-Json
+    $releaseOutput = Invoke-FixtureCommand @('release',$id,$pauseId)
+    if ($Browser) {
+        if ($releaseOutput -notmatch 'Explicit release of user pause') { throw 'No pause release recorded.' }
+    } else { $released = $releaseOutput | ConvertFrom-Json }
     Invoke-FixtureCommand @('release',$id,$pauseId) -Expected 1,2 | Out-Null
     $done = Invoke-FixtureCommand @('status',$id) | ConvertFrom-Json
-    if ($released.Status -ne 'completed' -or $released.RunRoot -ne $halt.RunRoot -or
+    if ((!$Browser -and ($released.Status -ne 'completed' -or $released.RunRoot -ne $halt.RunRoot)) -or
         $done.Saved.Status -ne 'completed' -or $done.Saved.Run.RunId -cne $snapshot.Saved.Run.RunId -or
         $done.Requests.Count -or (Invoke-FixtureGit rev-list --count "$before..HEAD") -ne '1' -or
         (Invoke-FixtureGit show HEAD:README.txt) -cne 'corrected' -or (Invoke-FixtureGit status --porcelain) -or

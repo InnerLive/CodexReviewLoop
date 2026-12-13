@@ -29,7 +29,7 @@ async function request(path,data){
     options.method='POST';options.body=JSON.stringify(data);
   }
   const response=await fetch('/api/'+path,options);
-  if(response.status===403) throw Error('Open the private launcher file again.');
+  if(response.status===403) throw Error('Session unavailable. Start a new dashboard with reviewloop ui.');
   if(response.status===202) return {};
   const result=await response.json();
   if(!response.ok) throw Error(result.error||'Run unavailable');
@@ -122,7 +122,19 @@ function render(){
     case 'Changes': {
       details('Commits',s.LoopCommits,true);details('Prepared commit',s.PendingCommit);
       const text=el('pre','Loading tracked changes…');panel.append(el('h3','Tracked changes from '+s.ReviewBase),text);
-      request('run/'+run.id+'/diff').then(value=>text.textContent=value.text||'No tracked changes.').catch(e=>text.textContent=e.message);
+      async function load(offset){
+        try {
+          const value=await request('run/'+run.id+'/diff?offset='+offset);
+          if(!text.isConnected) return;
+          if(!offset) text.textContent='';
+          text.textContent+=value.text||'No tracked changes.';
+          if(value.next>=0) {
+            const more=action('Load more',()=>{more.remove();load(value.next)});
+            panel.append(more);
+          }
+        } catch(e){text.textContent=e.message}
+      }
+      load(0);
       break;
     }
     case 'Tests':
@@ -130,7 +142,8 @@ function render(){
       details('Gate recovery',s.ActiveHostGateRecovery);
       files(/-gate-/);break;
     case 'Interventions':
-      if(!s.Operator?.Requests?.length) panel.append(el('p','No imported requests yet.'));
+      for(const r of snapshot.pending||[]) if(r.Source==='mailbox') details(r.Status+' · '+(r.Kind||'request')+' · '+(r.Message||r.Reason),r);
+      if(!s.Operator?.Requests?.length&&!snapshot.pending?.length) panel.append(el('p','No requests yet.'));
       for(const r of (s.Operator?.Requests||[]).slice().reverse()) details(r.Kind+' · '+(r.Status||r.Deliveries?.map(d=>d.Status).join(', '))+' · '+r.Message,r);
       details('Pause',s.Operator?.Pause);break;
     case 'Diagnostics':
@@ -165,8 +178,9 @@ async function refresh(){
     byId('empty').hidden=!!id;
     if(id){
       const detail=await request('run/'+id);
+      if(tab==='Interventions') detail.pending=await request('run/'+id+'/pending');
       if(selected!==id) return;
-      const key=[id,detail.run.updated,detail.run.processAlive,detail.files.join()].join('|');
+      const key=[id,detail.run.updated,detail.run.processAlive,detail.files.join(),JSON.stringify(detail.pending)].join('|');
       snapshot=detail;
       if(previous!==key){render();previous=key}
     }

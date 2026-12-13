@@ -141,7 +141,7 @@ internal static class Program
                 throw new ArgumentException("Recovery requires --requalify-external-ref-change FILE, an existing --config and no --new.");
         }
         bool json = parameters.ContainsKey("Json");
-        var session = new RunSession { ExpectedId = id, Release = pause, Monitor = !json };
+        using var session = new RunSession { ExpectedId = id, Release = pause, Monitor = !json };
         using var engine = new Engine(session, !json);
         var repo = engine.Root(path);
         var config = Profiles.Resolve(engine, repo, (string?)parameters["ConfigPath"],

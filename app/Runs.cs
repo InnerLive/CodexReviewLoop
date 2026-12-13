@@ -87,7 +87,7 @@ internal static class Runs
     }
 }
 
-public sealed class RunSession
+public sealed class RunSession : IDisposable
 {
     internal string[] Arguments { get; set; } = [];
     internal string? ExpectedId { get; init; }
@@ -95,6 +95,8 @@ public sealed class RunSession
     internal bool Monitor { get; init; }
     string? registered;
     readonly HashSet<string> reported = [];
+    readonly CancellationTokenSource stop = new();
+    Task? watch;
 
     // Called after run selection, inside the original repository lock.
     public void CheckResume(string path, string repo, string branch)
@@ -135,7 +137,45 @@ public sealed class RunSession
         }
         finally { File.Delete(tmp); }
         registered = path;
-        if (Monitor) Console.WriteLine($"Run: {Runs.Id(path)}");
+        if (Monitor)
+        {
+            Console.WriteLine($"Run: {Runs.Id(path)}");
+            watch ??= Task.Run(() => MonitorRequests(path, stop.Token));
+        }
+    }
+
+    // Publishing does not interrupt a long-running role. Report it separately
+    // from the authoritative delivery records in Observe, without importing it.
+    async Task MonitorRequests(string path, CancellationToken token)
+    {
+        try
+        {
+            using var observer = new Engine();
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+            var seen = new HashSet<string>();
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                try
+                {
+                    var status = observer.Status(Runs.Get(Runs.Id(path)));
+                    foreach (var request in status["Requests"]!.AsArray())
+                    {
+                        if (request!["Source"]?.ToString() == "mailbox" && seen.Add(request["Id"]!.ToString()))
+                            Console.WriteLine($"Operator: {request["Id"]} {request["Kind"]} {request["Status"]} {Safe.Text(request["Message"]?.ToString() ?? "")}");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Management.Automation.RuntimeException) { }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception) { Console.Error.WriteLine("Live request observation unavailable. Check reviewloop status."); }
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        watch?.GetAwaiter().GetResult();
+        stop.Dispose();
     }
 
     public void Observe(string path)

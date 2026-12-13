@@ -58,6 +58,11 @@ internal sealed class Engine : IDisposable
 
     internal void Install(bool agreements, string? path)
     {
+        if (!agreements && path == null && Profiles.LegacyRoot() is { Length: > 0 } previous)
+        {
+            Directory.CreateDirectory(Runs.Home);
+            File.WriteAllText(Path.Combine(Runs.Home, "legacy-root.txt"), previous);
+        }
         Invoke(p =>
         {
             p.AddCommand(Path.Combine(AppContext.BaseDirectory, agreements

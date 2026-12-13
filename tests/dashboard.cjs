@@ -27,11 +27,23 @@ async function test(executable, home) {
         await page.locator('#detail').waitFor();
         const api = new URL('/api/runs', page.url());
         assert.equal((await page.request.get(api.href)).status(), 403);
+        const key = await page.evaluate(()=>sessionStorage.getItem('key'));
+        const headers = {'X-ReviewLoop':key, Origin:'https://example.invalid'};
+        assert.equal((await page.request.get(api.href,{headers})).status(), 403);
+        const other = await browser.newPage();
+        const replay=other.waitForResponse(r=>r.url()===new URL('/open',page.url()).href,{timeout:8000});
+        await other.goto(pathToFileURL(launcher).href);
+        assert.equal((await replay).status(),403);
+        await other.close();
+        assert.equal(await page.locator('#runs button').count(),2);
+        await page.locator('#runs button').filter({hasText:'test repo'}).click();
+        await page.locator('#title').filter({hasText:'test repo'}).waitFor();
         assert.equal(await page.locator('#title').innerText(), 'test repo');
         if (process.env.REVIEWLOOP_SCREENSHOT) await page.screenshot({path:process.env.REVIEWLOOP_SCREENSHOT});
         for (const section of ['Goal','Findings','Roles','Changes','Tests','Interventions','Diagnostics']) {
             await page.getByRole('button',{name:section,exact:true}).click();
             if(section==='Changes') await page.getByText('corrected',{exact:false}).first().waitFor();
+            if(section==='Interventions') await page.getByText('REVIEWER_OBSERVATION',{exact:false}).first().waitFor();
         }
         await page.setViewportSize({width:390,height:844});
         assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
