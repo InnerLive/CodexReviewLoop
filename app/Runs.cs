@@ -83,10 +83,13 @@ internal static class Runs
         return (ticks, File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim());
     }
 
-    internal static Run Get(string id)
+    internal static Run Get(string id) => Get(id, out _);
+
+    internal static Run Get(string id, out JsonObject checkpoint)
     {
         var entry = Load(id);
-        var state = Read(entry.Path);
+        var state = Read(entry.Path).AsObject();
+        checkpoint = state;
         var root = Path.GetDirectoryName(entry.Path)!;
         if (state["Format"]?.ToString() != "reviewloop-dotnet-1" ||
             state["RunRoot"]?.ToString() is not { Length: > 0 } savedRoot ||

@@ -269,6 +269,30 @@ internal sealed class Operator(JsonObject state)
             view["Reasons"] = Node(reasons.Select(r => Summary(r.Text("Message"))));
             saved["Pause"] = view;
         }
+        var pending = Pending();
+        var root = state.Text("RunRoot");
+        var path = Path.Combine(root, "terminal.log");
+        var hasLog = File.Exists(path);
+        var time = hasLog ? File.GetLastWriteTimeUtc(path) : Checkpoint.ReadStamp(state.Text("UpdatedAt")).UtcDateTime;
+        var result = Node(new
+        {
+            Saved = saved,
+            Requests = pending,
+            Observed = new
+            {
+                At = Stamp,
+                LastActivity = new { At = time, AgeSeconds = Math.Max(0, (DateTime.UtcNow - time).TotalSeconds), Source = hasLog ? "terminal.log LastWriteTimeUtc" : "checkpoint UpdatedAt" }
+            }
+        }).AsObject();
+        var lease = Repository.LeaseStatus(state.Text("RepoPath"), distinguishMissing: true);
+        if (lease is "held" or "free") result.Object("Observed")["RepositoryLease"] = lease;
+        Terminal.Read(result, root, Hash(Identity.ToJsonString()), cursor);
+        Safe.Clean(result);
+        return result;
+    }
+
+    internal JsonArray Pending()
+    {
         var pending = new JsonArray();
         foreach (var r in Requests)
         {
@@ -290,24 +314,6 @@ internal sealed class Operator(JsonObject state)
                 item["Source"] = "mailbox"; item["Status"] = "published"; pending.Add(item);
             }
         }
-        var root = state.Text("RunRoot");
-        var path = Path.Combine(root, "terminal.log");
-        var hasLog = File.Exists(path);
-        var time = hasLog ? File.GetLastWriteTimeUtc(path) : Checkpoint.ReadStamp(state.Text("UpdatedAt")).UtcDateTime;
-        var result = Node(new
-        {
-            Saved = saved,
-            Requests = pending,
-            Observed = new
-            {
-                At = Stamp,
-                LastActivity = new { At = time, AgeSeconds = Math.Max(0, (DateTime.UtcNow - time).TotalSeconds), Source = hasLog ? "terminal.log LastWriteTimeUtc" : "checkpoint UpdatedAt" }
-            }
-        }).AsObject();
-        var lease = Repository.LeaseStatus(state.Text("RepoPath"), distinguishMissing: true);
-        if (lease is "held" or "free") result.Object("Observed")["RepositoryLease"] = lease;
-        Terminal.Read(result, root, Hash(Identity.ToJsonString()), cursor);
-        Safe.Clean(result);
-        return result;
+        return pending;
     }
 }

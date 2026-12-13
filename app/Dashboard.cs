@@ -70,7 +70,8 @@ internal static class Dashboard
                 $"default-src 'none'; frame-ancestors 'none'; script-src 'nonce-{nonce}'";
             return Results.Content($"<script nonce='{nonce}'>sessionStorage.setItem('key','{key}');location.replace('/')</script>", "text/html");
         });
-        foreach (var (file, type) in new[] { ("index.html", "text/html"), ("app.js", "text/javascript"), ("style.css", "text/css") })
+        foreach (var (file, type) in new[] { ("index.html", "text/html"), ("app.js", "text/javascript"),
+            ("views.js", "text/javascript"), ("style.css", "text/css") })
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReviewLoop.www." + file)
                 ?? throw new InvalidOperationException("Missing dashboard asset " + file);
@@ -79,19 +80,20 @@ internal static class Dashboard
             app.MapGet(file == "index.html" ? "/" : "/" + file, () => Results.Content(body, type));
         }
         app.MapGet("/api/runs", () => Runs.List().OrderByDescending(r => r.Updated).ToArray());
-        app.MapGet("/api/run/{id}", (string id) => Detail(Runs.Get(id)));
+        app.MapGet("/api/run/{id}", (string id) => Detail(id));
         app.MapGet("/api/run/{id}/pending", (string id) =>
         {
-            {
-                var requests = Operator.ReadStatus(Runs.Get(id))["Requests"]!;
-                Safe.Clean(requests);
-                return Results.Json(requests);
-            }
+            Runs.Get(id, out var state);
+            var requests = new Operator(state).Pending();
+            Safe.Clean(requests);
+            return Results.Json(requests);
         });
         app.MapGet("/api/run/{id}/diff", (string id, int? offset) => Diff(Runs.Get(id), offset ?? 0));
-        app.MapGet("/api/run/{id}/files/{index:int}", (string id, int index, int? offset) =>
+        app.MapGet("/api/run/{id}/files/{index:int}", (string id, int index, int? offset, string? name) =>
         {
             var file = Files(Runs.Get(id)).ElementAt(index);
+            if (name != null && name != Path.GetFileName(file))
+                throw new InvalidOperationException("The file list changed. Refresh the selected evidence.");
             return ReadPage(file, offset ?? 0);
         });
         app.MapPost("/api/run/{id}/actions", (string id, Intervention command) =>
@@ -131,24 +133,30 @@ internal static class Dashboard
         finally { File.Delete(launcher); Directory.Delete(folder); }
     }
 
-    static object Detail(Run run)
+    static object Detail(string id)
     {
-        var state = Runs.Read(Runs.Load(run.Id).Path);
+        // Keep pause identity, stage and evidence on the same checkpoint.
+        var run = Runs.Get(id, out var state);
+        var pending = new Operator(state).Pending();
+        Safe.Clean(pending);
         var findings = state["Ledger"]?["Findings"];
         var selected = new JsonObject();
         foreach (var key in new[] { "TaskContext","ArchitectWork","RoleCalls","ActiveRoleCall","ActiveCriticCall",
             "ReviewBase","ReviewBaseCommit","CurrentHead","ModelSettings","LastReview","LastFixerResult",
-            "LoopCommits","Operator","ActiveFixAttempt","ActiveHostGateRecovery","PendingCommit","BlockedReason","LessonsLearned" })
+            "LoopCommits","Operator","ActiveFixAttempt","ActiveHostGateRecovery","PendingCommit","BlockedReason","LessonsLearned",
+            "LastCommand","ActiveFindingIds","CreatedAt" })
             selected[key] = state[key]?.DeepClone();
+        selected["ChangedPaths"] = state["Expected"]?["Paths"]?.DeepClone();
         selected["Findings"] = findings?.DeepClone();
         Safe.Clean(selected);
-        return new { run, state = selected, files = Files(run).Select(Path.GetFileName).ToArray() };
+        return new { run, state = selected, pending, files = Files(run).Select(Path.GetFileName).ToArray() };
     }
 
     static IEnumerable<string> Files(Run run) => Directory.EnumerateFiles(run.Root)
         .Where(f => !File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint))
         .Where(f => Path.GetFileName(f) == "terminal.log" || f.EndsWith(".result.json") || f.EndsWith(".result.txt")
-            || f.EndsWith(".instructions.txt") || (Path.GetFileName(f).Contains("-gate-") && f.EndsWith(".txt")))
+            || f.EndsWith(".instructions.txt") || (f.EndsWith(".txt") &&
+                (Path.GetFileName(f).StartsWith("gate-", StringComparison.Ordinal) || Path.GetFileName(f).Contains("-gate-"))))
         .Order(StringComparer.Ordinal);
 
     static object ReadPage(string file, int offset)

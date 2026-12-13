@@ -1,32 +1,15 @@
 'use strict';
-const byId=id=>document.getElementById(id);
-const panel=byId('panel'), dialog=byId('dialog');
-const sections=['Overview','Goal','Findings','Roles','Changes','Tests','Interventions','Diagnostics'];
-let selected, tab='Overview', snapshot, previous, file, busy=false;
-function el(tag, text, cls){
-  const node=document.createElement(tag);
-  if(text!=null) node.textContent=text;
-  if(cls) node.className=cls;
-  return node;
-}
-function action(text, fn){
-  const button=el('button',text);
-  button.onclick=fn;
-  return button;
-}
-function label(run){return run.repo.split(/[\\/]/).pop() || run.repo}
-function badge(run){
-  let live=run.processAlive && run.status==='running';
-  let text=live ? 'Running' : run.status==='running' ? 'Activity unconfirmed' :
-    run.status==='paused' && run.processAlive ? 'Stopping' : run.status.replaceAll('_',' ');
-  return el('span',text,live?'tag':'tag wait');
-}
+const dialog=byId('dialog'),command=byId('command');
+let selected, snapshot, previous, tab='Overview', file, busy=false, again=false, connected=false;
+let runs=[], resuming;
+
 async function request(path,data){
   const headers={'X-ReviewLoop':sessionStorage.getItem('key')||''};
-  const options={headers,cache:'no-store'};
+  const options={headers,cache:'no-store',signal:AbortSignal.timeout(20000)};
   if(data){
     headers['Content-Type']='application/json';
-    options.method='POST';options.body=JSON.stringify(data);
+    options.method='POST';
+    options.body=JSON.stringify(data);
   }
   const response=await fetch('/api/'+path,options);
   if(response.status===403) throw Error('Session unavailable. Start a new dashboard with reviewloop ui.');
@@ -35,197 +18,302 @@ async function request(path,data){
   if(!response.ok) throw Error(result.error||'Run unavailable');
   return result;
 }
-function box(title,body){
-  const row=el('div',null,'box');
-  row.append(el('h3',title),el('p',body||'No detail recorded.'));
-  panel.append(row);
+
+function paged(title,load,empty){
+  const log=row(title);
+  const output=el('pre','Loading…');
+  const more=action('Load more',()=>next());
+  let offset=0;
+  async function next(){
+    more.disabled=true;
+    try{
+      const page=await load(offset);
+      if(!log.isConnected) return;
+      if(!offset) output.textContent='';
+      output.textContent+=page.text||empty;
+      offset=page.next;
+      more.hidden=offset<0;
+    }catch(error){
+      if(!offset) output.textContent=error.message;
+      else more.textContent='Retry · '+error.message;
+    }finally{more.disabled=false}
+  }
+  log.append(output,more);
+  panel.append(log);
+  next();
+  return log;
 }
-function details(title,value,open=false){
-  if(value==null) return;
-  const item=el('details');
-  item.open=open;
-  item.append(el('summary',title),el('pre',typeof value==='string'?value:JSON.stringify(value,null,2)));
-  panel.append(item);
+function showDiff(run){
+  paged('Tracked changes from '+snapshot.state.ReviewBase,offset=>request('run/'+run.id+'/diff?offset='+offset),'No tracked changes.');
 }
-const isOpen=f=>['pending','open','fixing'].includes(f.Status);
-async function showFile(name,offset=0){
-  const run=selected, current=tab, index=snapshot.files.indexOf(name);
-  file=name;
-  try{
-    const page=await request('run/'+run+'/files/'+index+'?offset='+offset);
-    if(run!==selected||tab!==current||file!==name) return;
-    if(snapshot.files[index]!==name) return showFile(name);
-    let output=byId('log');
-    if(!output){ output=el('section');output.id='log';panel.append(output) }
-    if(!offset) output.replaceChildren(el('pre',''));
-    output.firstChild.textContent+=page.text||'(empty)';
-    output.querySelector('button')?.remove();
-    if(page.next>=0) output.append(action('Load more',()=>showFile(name,page.next)));
-  }catch(e){byId('notice').textContent=e.message}
-}
-function files(pattern){
-  const list=snapshot.files.filter(f=>pattern.test(f));
+function files(pattern,preferred){
+  const {files,run}=snapshot;
+  const list=files.filter(f=>pattern.test(f));
   if(!list.length){panel.append(el('p','No matching files yet.'));return}
-  const choice=el('select');choice.setAttribute('aria-label','View evidence');
+  const choice=el('select');
+  choice.setAttribute('aria-label','View evidence');
   for(const name of list) choice.add(new Option(name,name));
   if(list.includes(file)) choice.value=file;
-  choice.onchange=()=>showFile(choice.value);
-  panel.append(choice,action('Refresh evidence',()=>showFile(choice.value)));
-  showFile(choice.value);
-}
-function render(){
-  const {run,state:s}=snapshot, findings=s.Findings||[], roles=s.RoleCalls||[];
-  const active=s.ActiveCriticCall||s.ActiveRoleCall;
-  const title=run.stage.replaceAll('_',' ');
-  byId('state').replaceChildren(badge(run));
-  byId('title').textContent=label(run);
-  byId('branch').textContent=(run.branch||'Detached HEAD')+'  ·  '+run.repo;
-  byId('metrics').replaceChildren(...[
-    ['Review round',run.cycle],['Open findings',findings.filter(isOpen).length],
-    ['Commits',s.LoopCommits?.length||0],['Clean passes',run.clean]
-  ].map(([k,v])=>{const cell=el('div');cell.append(el('small',k),el('strong',v));return cell}));
-  byId('resume').hidden=run.processAlive||!['paused','limit_reached'].includes(run.status);
-  byId('control').disabled=!run.processAlive && run.status!=='paused';
-  for(const button of byId('tabs').children) button.setAttribute('aria-pressed',button.textContent===tab);
-  const expanded=new Set([...panel.querySelectorAll('details[open] summary')].map(n=>n.textContent));
-  const old=panel.querySelector('pre');
-  const scroll=old?.scrollTop||0;
-  panel.replaceChildren();
-  switch(tab){
-    case 'Overview':
-      box(active?.Role||title,run.status==='paused' ? 'Paused at '+s.Operator.Pause.At+' · '+(s.Operator.Requests||[]).filter(r=>s.Operator.Pause.RequestIds.includes(r.Id)).map(r=>r.Message).join(' · ')
-        : 'Stage: '+title+' · Last checkpoint '+new Date(run.updated).toLocaleString());
-      if(s.BlockedReason) box('Attention',s.BlockedReason);
-      if(s.TaskContext) box('Assignment',s.TaskContext);
-      panel.append(el('h2','Open findings'));
-      if(!findings.some(isOpen)) panel.append(el('p','No open findings recorded.'));
-      for(const f of findings.filter(isOpen)) box(f.Title,f.Description);
-      panel.append(el('h2','Recent decisions'));
-      if(!roles.length) panel.append(el('p','Waiting for the first role result.'));
-      for(const role of roles.slice(-5).reverse()) box(role.Role+' · '+role.CallId,
-        role.StructuredResult?.summary||role.FailureReason||role.FinalMessage||(role.Success?'Completed':'Failed'));
-      break;
-    case 'Goal':
-      box('Original assignment',s.TaskContext||'Reconstructed by the Architect.');
-      details('Shared goal',s.ArchitectWork?.Goal,true);
-      for(const order of s.ArchitectWork?.Orders||[]) details(order.status+' · '+order.objective,order);
-      details('Overall assessment',s.ArchitectWork?.OverallAssessment);
-      break;
-    case 'Findings':
-      if(!findings.length) panel.append(el('p','No findings recorded.'));
-      for(const f of findings) details(f.Status+' · '+f.Title,f);
-      details('Latest review',s.LastReview);details('Last repair',s.LastFixerResult);break;
-    case 'Roles':
-      if(active) details('Active · '+active.Role,active);
-      for(const role of roles.slice().reverse()) details(role.CallId+' · '+role.Role,role);
-      files(/\.instructions\.txt$/);break;
-    case 'Changes': {
-      details('Commits',s.LoopCommits,true);details('Prepared commit',s.PendingCommit);
-      const text=el('pre','Loading tracked changes…');panel.append(el('h3','Tracked changes from '+s.ReviewBase),text);
-      async function load(offset){
-        try {
-          const value=await request('run/'+run.id+'/diff?offset='+offset);
-          if(!text.isConnected) return;
-          if(!offset) text.textContent='';
-          text.textContent+=value.text||'No tracked changes.';
-          if(value.next>=0) {
-            const more=action('Load more',()=>{more.remove();load(value.next)});
-            panel.append(more);
-          }
-        } catch(e){text.textContent=e.message}
-      }
-      load(0);
-      break;
-    }
-    case 'Tests':
-      details('Targeted test',s.Operator?.TargetedTest?.Execution||s.LastFixerResult?.StructuredResult?.testExecution,true);
-      details('Gate recovery',s.ActiveHostGateRecovery);
-      files(/-gate-/);break;
-    case 'Interventions':
-      for(const r of snapshot.pending||[]) if(r.Source==='mailbox') details(r.Status+' · '+(r.Kind||'request')+' · '+(r.Message||r.Reason),r);
-      if(!s.Operator?.Requests?.length&&!snapshot.pending?.length) panel.append(el('p','No requests yet.'));
-      for(const r of (s.Operator?.Requests||[]).slice().reverse()) details(r.Kind+' · '+(r.Status||r.Deliveries?.map(d=>d.Status).join(', '))+' · '+r.Message,r);
-      details('Pause',s.Operator?.Pause);break;
-    case 'Diagnostics':
-      details('Process and checkpoint',run,true);
-      details('Execution', {models:s.ModelSettings,base:s.ReviewBaseCommit,head:s.CurrentHead,lessons:s.LessonsLearned});
-      files(/./);break;
+  else if(list.includes(preferred)) choice.value=preferred;
+  else if(list.includes('terminal.log')) choice.value='terminal.log';
+  const actions=el('div',null,'line evidence');
+  const button=action('Refresh evidence',show);
+  actions.append(choice,button);
+  panel.append(actions);
+  let log;
+  function show(){
+    log?.remove();
+    file=choice.value;
+    const index=files.indexOf(file);
+    log=paged('',offset=>request('run/'+run.id+'/files/'+index+'?offset='+offset+'&name='+encodeURIComponent(files[index])),'(empty)');
   }
-  for(const item of panel.querySelectorAll('details')) if(expanded.has(item.firstChild.textContent)) item.open=true;
-  const pre=panel.querySelector('pre');if(pre) pre.scrollTop=scroll;
+  choice.onchange=show;
+  show();
 }
-for(const name of sections) byId('tabs').append(action(name,()=>{tab=name;file=null;render()}));
+
+function renderPanel(keep){
+  const old=keep?[...panel.querySelectorAll('details')]:[];
+  const identity=d=>d.dataset.call||d.firstChild.textContent;
+  const focus=old.find(d=>d.contains(document.activeElement));
+  const open=new Map(old.filter(d=>d.open).map(d=>[identity(d),d.querySelector('pre')?.scrollTop||0]));
+  const anchor=panel.querySelector('select')===document.activeElement;
+  panel.replaceChildren();
+  section(tab,snapshot);
+  for(const item of panel.querySelectorAll('details')){
+    const key=identity(item);
+    if(open.has(key)){
+      item.open=true;
+      item.ontoggle();
+      item.querySelector('pre').scrollTop=open.get(key);
+    }
+    if(focus&&identity(focus)===key) item.firstChild.focus({preventScroll:true});
+  }
+  if(anchor) panel.querySelector('select')?.focus({preventScroll:true});
+}
+function openTab(name,callId){
+  if(!snapshot) return;
+  tab=name;
+  file=null;
+  for(const button of byId('tabs').children) button.setAttribute('aria-pressed',button.textContent===name);
+  renderPanel(false);
+  const call=callId&&[...panel.querySelectorAll('details')].find(item=>item.dataset.call===callId);
+  if(call) call.open=true;
+  const target=call?.firstChild||byId('tabs').querySelector('[aria-pressed=true]');
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+for(const name of sections) byId('tabs').append(action(name,()=>openTab(name)));
+
+function controls(){
+  const run=snapshot?.run;
+  if(!run) return;
+  const terminal=['failed','completed'].includes(run.status);
+  const paused=run.status==='paused';
+  byId('control').hidden=terminal;
+  const starting=resuming===run.id;
+  byId('control').disabled=!connected||starting||(!run.processAlive&&!paused&&run.status!=='limit_reached');
+  const pause=byId('pause');
+  pause.hidden=run.status!=='running'||!run.processAlive;
+  pause.disabled=!connected||snapshot.pending.some(r=>r.Kind==='pause');
+  const resume=byId('resume');
+  resume.hidden=run.processAlive||(!paused&&run.status!=='limit_reached');
+  resume.disabled=!connected||starting;
+  resume.replaceChildren(icon('resume'),run.pauseId?'Release & resume':'Resume');
+  byId('control').classList.toggle('primary',resume.hidden);
+}
+function display(detail){
+  const {run,state:s,pending}=detail;
+  if(resuming===run.id && (run.processAlive||run.status!==snapshot?.run.status||run.pauseId!==snapshot?.run.pauseId)){
+    byId('notice').replaceChildren();
+    resuming=null;
+  }
+  if(['completed','failed'].includes(run.status)) byId('notice').replaceChildren();
+  const key=JSON.stringify([run.id,run.status,run.stage,run.updated,run.processAlive,detail.files,pending]);
+  snapshot=detail;
+  controls();
+  if(previous===key) return;
+  byId('title').textContent=label(run);
+  byId('state').replaceChildren(badge(run));
+  byId('branch').replaceChildren(icon('branch'),el('span',run.branch),icon('arrow'),el('span',s.ReviewBase),
+    action('#'+run.id.slice(0,7),()=>openTab('Diagnostics'),'run-id'));
+  byId('branch').title=run.repo;
+  attention(run,s,pending);
+  if(!previous) openTab('Overview');
+  else renderPanel(true);
+  previous=key;
+  byId('detail').hidden=false;
+}
+
+function list(){
+  const nav=byId('runs');
+  const filter=byId('filter');
+  const query=filter.value.trim().toLowerCase();
+  filter.hidden=runs.length<5&&!filter.value;
+  byId('count').textContent=runs.length;
+  const visible=runs.filter(r=>[r.repo,r.branch,r.id,r.status].some(v=>v.toLowerCase().includes(query)));
+  const old=new Map([...nav.querySelectorAll('button')].map(button=>[button.dataset.id,button]));
+  for(const node of nav.querySelectorAll('p')) node.remove();
+  for(const run of visible){
+    let button=old.get(run.id);
+    if(!button){
+      button=action('',()=>select(run.id));
+      button.dataset.id=run.id;
+      nav.append(button);
+    }
+    old.delete(run.id);
+    button.title=run.repo;
+    button.setAttribute('aria-current',run.id===selected);
+    const duplicate=runs.some(r=>r.id!==run.id&&label(r)===label(run)&&r.branch===run.branch);
+    const key=[run.status,run.stage,run.processAlive,run.cycle,duplicate].join('|');
+    if(button.dataset.status!==key){
+      button.dataset.status=key;
+      const branch=el('small');
+      branch.append(icon('branch'),run.branch);
+      const status=el('div',null,'line');
+      status.append(badge(run),el('small','#'+run.id.slice(0,7)));
+      button.replaceChildren(el('strong',label(run)),branch);
+      if(duplicate) button.append(el('div',run.repo.split(/[\\/]/).at(-2)||run.repo,'context'));
+      button.append(status);
+    }
+  }
+  for(const button of old.values()) button.remove();
+  if(!visible.length) nav.append(el('p',query?'No matching runs.':'No active runs.'));
+}
+byId('filter').oninput=list;
 function select(id){
-  selected=id;previous=null;file=null;tab='Overview';snapshot=null;
-  byId('notice').textContent='';byId('detail').hidden=true;refresh();
+  if(selected===id&&snapshot) return;
+  selected=id;
+  resuming=null;
+  snapshot=null;
+  previous=null;
+  byId('notice').textContent='';
+  byId('detail').hidden=true;
+  list();
+  refresh();
 }
 async function refresh(){
-  if(busy) return;
+  if(busy){again=true;return}
   busy=true;
   try{
-    const list=await request('runs');
-    byId('count').textContent=list.length;
-    if(!list.some(r=>r.id===selected) && !dialog.open){
-      selected=list[0]?.id;previous=null;tab='Overview';
-    }
+    runs=await request('runs');
+    // Keep the last outcome readable instead of silently switching the target
+    // of an intervention when a worker finishes.
+    selected??=runs[0]?.id;
     const id=selected;
-    byId('runs').replaceChildren(...list.map(run=>{
-      const button=action('',()=>select(run.id));
-      button.setAttribute('aria-current',run.id===id);
-      button.append(el('strong',label(run)),el('small',run.branch+' · '+run.id.slice(0,7)),badge(run));
-      return button;
-    }));
-    byId('empty').hidden=!!id;
-    if(id){
+    list();
+    byId('empty').hidden=!!runs.length;
+    if(id && !(snapshot && ['completed','failed'].includes(snapshot.run.status)
+        && !runs.some(r=>r.id===id))){
       const detail=await request('run/'+id);
-      if(tab==='Interventions') detail.pending=await request('run/'+id+'/pending');
       if(selected!==id) return;
-      const key=[id,detail.run.updated,detail.run.processAlive,detail.files.join(),JSON.stringify(detail.pending)].join('|');
-      snapshot=detail;
-      if(previous!==key){render();previous=key}
+      connected=true;
+      display(detail);
     }
-    byId('detail').hidden=!id;
-    byId('connection').textContent='●  Local · '+new Date().toLocaleTimeString();
-  }catch(e){byId('connection').textContent=e.message}
-  finally{busy=false}
+    byId('offline').hidden=true;
+    byId('connection').textContent='Local · Connected';
+  }catch(error){
+    connected=false;
+    controls();
+    byId('connection').textContent='Disconnected';
+    byId('offline').textContent='Updates interrupted. '+error.message+' Retrying automatically.';
+    byId('offline').hidden=false;
+  }finally{
+    busy=false;
+    if(again){again=false;refresh()}
+  }
 }
-byId('control').onclick=()=>{
-  byId('destination').textContent=snapshot.run.repo+' · '+selected;
-  dialog.dataset.run=selected; dialog.showModal();
+
+byId('guide').prepend(icon('guide'));
+byId('guide').onclick=()=>byId('help').showModal();
+byId('pause').prepend(icon('pause'));
+byId('control').prepend(icon('message'));
+for(const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close();
+byId('copy').onclick=async()=>{
+  const snippet=document.querySelector('.snippet code');
+  try{
+    await navigator.clipboard.writeText(snippet.textContent);
+    byId('copy').textContent='Copied';
+    setTimeout(()=>byId('copy').textContent='Copy',2000);
+  }catch{window.getSelection().selectAllChildren(snippet)}
 };
-document.querySelector('.close').onclick=()=>dialog.close();
+function intervene(mode){
+  const {run}=snapshot;
+  if(dialog.dataset.run!==run.id){
+    command.reset();
+    delete command.dataset.pending;
+  }
+  dialog.dataset.run=run.id;
+  byId('destination').textContent=run.repo+' · '+run.branch+' · #'+run.id.slice(0,7);
+  byId('error').textContent='';
+  byId('action').value=mode;
+  byId('action').onchange();
+  dialog.showModal();
+}
+byId('control').onclick=()=>intervene('message');
+byId('pause').onclick=()=>intervene('pause');
 byId('action').onchange=()=>{
   const mode=byId('action').value;
-  byId('recipients').hidden=mode!=='message';byId('boundary').hidden=mode!=='pause';
-  byId('hint').textContent=({pause:'A safe halt may take time. Your explicit release will be required.',
-    critic:'One critique at the next eligible round boundary.',reassess:'The Architect must evaluate the evidence before further fixing, commit or completion.',
-    message:'Messages normally wait for the next matching role call.'})[mode];
+  byId('recipients').hidden=mode!=='message';
+  byId('boundary').hidden=mode!=='pause';
+  byId('prompt').textContent=mode==='message'?'Evidence or instruction':'Reason';
+  byId('hint').textContent=({
+    pause:'The current command finishes first. Only you or an agent you authorize can release this pause.',
+    critic:'Ask for feedback on how the team works at the next eligible round boundary.',
+    reassess:'The Architect will reconsider the evidence before further fixing, commit or completion.',
+    message:'Each recipient gets the message on its next call. Require delivery if it must be considered.'
+  })[mode];
+  byId('send').textContent=mode==='pause'?'Request pause':'Send request';
 };
-byId('action').onchange();
-byId('command').onsubmit=async e=>{
+command.onsubmit=async e=>{
   e.preventDefault();
-  const mode=byId('action').value, id=dialog.dataset.run;
-  const target=mode==='message'?new FormData(e.target).getAll('role').join(','):mode==='pause'?byId('at').value:null;
+  const mode=byId('action').value,id=dialog.dataset.run;
+  const target=mode==='message'?new FormData(command).getAll('role').join(','):mode==='pause'?byId('at').value:null;
   if(mode==='message'&&!target){byId('error').textContent='Choose at least one recipient.';return}
   const body={action:mode,message:byId('message').value,target,required:mode==='message'&&byId('required').checked};
-  if(e.target.dataset.pending!==JSON.stringify(body)){
-    e.target.dataset.pending=JSON.stringify(body); e.target.dataset.id=crypto.randomUUID();
+  if(!body.message.trim()){byId('error').textContent='Enter a reason or evidence.';return}
+  if(!connected||id!==selected){byId('error').textContent='Wait for a connection to this run.';return}
+  if(command.dataset.pending!==JSON.stringify(body)){
+    command.dataset.pending=JSON.stringify(body);
+    command.dataset.id=crypto.randomUUID();
   }
-  byId('send').disabled=true;
+  for(const control of command.elements) control.disabled=true;
+  dialog.oncancel=event=>event.preventDefault();
   try{
-    const result=await request('run/'+id+'/actions',{...body,requestId:e.target.dataset.id});
-    byId('notice').textContent='Request published · '+result.requestId+' · Check Interventions for the outcome.';
-    e.target.reset();delete e.target.dataset.pending;byId('action').onchange();
-    byId('error').textContent=''; dialog.close();refresh();
+    await request('run/'+id+'/actions',{...body,requestId:command.dataset.id});
+    byId('notice').replaceChildren('Request published. ',jump('Interventions','Track delivery'));
+    command.reset();
+    delete command.dataset.pending;
+    dialog.close();
+    refresh();
   }catch(err){byId('error').textContent=err.message}
-  finally{byId('send').disabled=false}
+  finally{
+    dialog.oncancel=null;
+    for(const control of command.elements) control.disabled=false;
+  }
 };
 byId('resume').onclick=async()=>{
   const run=snapshot.run;
-  if(!confirm('Resume '+run.repo+' after addressing the reason for the stop?'))return;
+  const verb=run.pauseId?'Release the user pause and resume':'Resume';
+  if(!confirm(verb+' '+run.repo+' on '+run.branch+' (#'+run.id.slice(0,7)+')?')) return;
+  resuming=run.id;
+  controls();
   try{
     await request('run/'+run.id+'/actions',{action:'resume',target:run.pauseId,message:''});
+    if(resuming!==run.id) return;
     byId('notice').textContent='Resume requested. Checking the worker…';
-  }catch(e){byId('notice').textContent=e.message}
+    setTimeout(()=>{
+      if(resuming!==run.id) return;
+      resuming=null;
+      byId('notice').textContent='Worker start unconfirmed. Check Diagnostics before trying again.';
+      controls();
+    },20000);
+  }catch(e){
+    if(resuming===run.id){
+      resuming=null;
+      byId('notice').textContent=e.message;
+      controls();
+    }
+  }
 };
-refresh();setInterval(refresh,2200);
+refresh();
+setInterval(refresh,2200);

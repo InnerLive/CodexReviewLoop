@@ -103,6 +103,14 @@ a new launch. Keep the file private. Closing the browser does not cancel work.
 The list covers the current local user and data directory. A missing process
 observation never grants permission to take over the worktree.
 
+The overview shows the latest recorded calls and the current step. Choose a
+call in the timeline to inspect its evidence. Roles compares time spent in
+recorded calls, excluding work between calls. Tests includes the last targeted
+test result and project check logs. Use Pause to request a safe stop or
+Intervene to send evidence. Interventions distinguishes publication, delivery
+and outcome. A selected run stays visible when it finishes so you can inspect
+the result. Guide provides short explanations on demand.
+
 For a worker in WSL, start `reviewloop ui --no-browser` inside the same
 distribution. Convert the printed launcher path using `wslpath -w 'PATH'`
 and open that file in Windows. This requires WSL localhost forwarding.
