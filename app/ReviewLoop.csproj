@@ -21,4 +21,8 @@
     <Content Include="../docs/*.md" Link="docs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../*.ps*1;../install*.sh" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="PublishMuslArm64PowerShell" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'linux-musl-arm64'">
+    <!-- Replace the incompatible glibc asset shipped by the SDK. -->
+    <Exec Command="docker build --platform linux/arm64 -f ../build/AlpineArm64.Dockerfile --target native --output &quot;type=local,dest=$(PublishDir).&quot; ../build" />
+  </Target>
 </Project>

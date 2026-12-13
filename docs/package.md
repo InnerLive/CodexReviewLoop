@@ -15,8 +15,11 @@ PATH. Runtime identifiers in the [build matrix](../.github/workflows/reviewloop.
 include win, osx, linux and linux-musl variants. See the [verification record](parity/README.md)
 before relying on a particular target.
 
-On Alpine ARM64 install `gcompat` for the native PowerShell library. On Linux
-the dashboard reads process start ticks and boot ID from the usual procfs mount.
+Publishing `linux-musl-arm64` also needs Docker with Linux ARM64 support.
+The [build](../build/AlpineArm64.Dockerfile) compiles the pinned Microsoft
+PowerShell native library against musl and packages its license alongside it.
+The target machine does not need Docker. On Linux the dashboard reads
+process start ticks and boot ID from the usual procfs mount.
 
 The executable hosts a single instance of the review module per run in the
 PowerShell SDK. C# handles Git execution, automatic base selection, native

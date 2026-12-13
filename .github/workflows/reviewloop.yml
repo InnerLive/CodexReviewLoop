@@ -58,15 +58,9 @@ jobs:
         shell: bash
         run: |
           image=mcr.microsoft.com/dotnet/sdk:10.0-alpine
-          # The PowerShell SDK ships a glibc native library on ARM64. The
-          # same compatibility package is required by the external test driver.
           if [ "$(uname -m)" = aarch64 ]; then
-            docker build -t reviewloop-alpine-tests - <<'DOCKERFILE'
-          FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine
-          RUN apk add --no-cache gcompat && dotnet tool install PowerShell --version 7.6.11 --tool-path /tools
-          ENV PATH="/tools:$PATH"
-          DOCKERFILE
             image=reviewloop-alpine-tests
+            docker build --platform linux/arm64 -f build/AlpineArm64.Dockerfile --target tests -t "$image" build
           fi
           docker run --rm --network none --volume "$RUNNER_TEMP/package:/package:ro" \
             --volume "$PWD/tests:/project/tests:ro" --volume "$PWD/prompts:/project/prompts:ro" \
