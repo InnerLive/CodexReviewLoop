@@ -19,8 +19,8 @@ namespace ReviewLoop
         public bool RequiredFix { get; set; }
         public NextStep Next()
         {
-            if (RequiredFix && Stage != "review_round_requested" && Used < Budget && !HasWork)
-                return NextStep.RequiredFix;
+            if (RequiredFix && Stage != "review_round_requested" && !HasWork)
+                return Used < Budget ? NextStep.RequiredFix : NextStep.LimitReached;
 
             if (Clean || LessonsFinal || (!NeedsReview && IsRetrospective(Stage)))
                 return HasWork ? NextStep.ProcessWork : NextStep.AssessCompletion;

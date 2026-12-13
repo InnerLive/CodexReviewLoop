@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace ReviewLoop.Tests;
 
 public class Contracts
@@ -24,6 +26,7 @@ public class Contracts
     [InlineData("clean_review", 1, true, true, false, NextStep.ProcessWork)]
     [InlineData("clean_review", 1, true, false, false, NextStep.AssessCompletion)]
     [InlineData("clean_review", 0, true, false, true, NextStep.RequiredFix)]
+    [InlineData("clean_review", 1, true, false, true, NextStep.LimitReached)]
     [InlineData("review_round_requested", 0, false, false, true, NextStep.Review)]
     [InlineData("lessons_learned_analyzing", 1, false, true, false, NextStep.ProcessWork)]
     public void RemainingWork(string stage, int used, bool clean, bool work, bool required, NextStep expected)

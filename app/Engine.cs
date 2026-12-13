@@ -1,154 +1,234 @@
 using System.Collections;
-using System.Management.Automation;
-using System.Management.Automation.Runspaces;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using static ReviewLoop.Checkpoint;
 
 namespace ReviewLoop;
 
-// One isolated PowerShell SDK runspace per invocation. Use object parameters,
-// never interpolate user text into scripts. All model traffic stays in Cli.ps1.
-internal sealed class Engine : IDisposable
+internal sealed partial class Engine(RunSession session, Hashtable parameters)
 {
-    readonly Runspace space;
-    readonly bool monitor;
-    readonly bool worker;
+    readonly CancellationTokenSource stop = new();
+    Configuration config = null!;
+    ModelSettings settings = null!;
+    Repository repo = null!;
+    Operator op = null!;
+    JsonObject state = null!;
+    string path = "", ledger = "", executable = "", output = "";
+    int heartbeat;
+    string Root => state.Text("RunRoot");
+    string Stage { get => state.Text("Stage"); set => state["Stage"] = value; }
+    string Head => state.Text("CurrentHead");
+    int Cycle => state.Number("ReviewCycle");
+    string? Arg(string name) => (string?)parameters[name];
+    bool Has(string name) => parameters.ContainsKey(name);
+    ConsoleRenderer? terminal;
+    void Report(string message) => (terminal ??= new ConsoleRenderer(Root,!Has("Json"),Arg("ColorMode")??"Auto")).Write(message);
+    string BackupPath => Path.Combine(Root,"recovery",Guid.NewGuid().ToString("N"));
 
-    internal Engine(RunSession? session = null, bool monitor = false)
+    void Save()
     {
-        this.monitor = monitor;
-        worker = session != null;
-        var initial = InitialSessionState.CreateDefault();
-        // Local package scripts must work on a fresh Windows host. Do not
-        // change persistent machine/user settings or trust remote scripts.
-        if (OperatingSystem.IsWindows())
-            initial.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
-        space = RunspaceFactory.CreateRunspace(initial);
-        space.Open();
-        space.SessionStateProxy.SetVariable("ReviewLoopSession", session);
-        space.SessionStateProxy.SetVariable("ErrorActionPreference", ActionPreference.Stop);
-        space.SessionStateProxy.SetVariable("ProgressPreference", ActionPreference.SilentlyContinue);
-        Invoke(p => p.AddCommand("Import-Module").AddParameter("Name",
-            Path.Combine(AppContext.BaseDirectory, "CodexReviewLoop.psd1")));
+        state["UpdatedAt"]=Stamp;
+        FindingLedger.Validate(Ledger);
+        Ledger["Revision"]=Ledger.Number("Revision")+1;
+        Ledger["UpdatedAt"]=Stamp;
+        Write(path,state);
+        Write(ledger,state.Object("Ledger"));
+        session.Observe(path);
     }
 
-    PSObject? Invoke(Action<PowerShell> bind)
+    JsonObject Result(string status,int exitCode,string reason)
     {
-        using var ps = PowerShell.Create();
-        ps.Runspace = space;
-        if (monitor) ps.Streams.Information.DataAdded += (_, e) =>
+        Report($"{status} · {reason}");
+        return Node(new {Status=status,ExitCode=exitCode,Reason=Plain(reason),RunRoot=Root,StatePath=path,
+            LedgerPath=ledger,ReviewCycles=Cycle,CleanPasses=state.Number("CleanPasses"),
+            NextSteps=exitCode==0?System.Array.Empty<string>():new []{$"reviewloop status {Runs.Id(path)}"}}).AsObject();
+    }
+
+    internal JsonObject Run()
+    {
+        repo=new Repository(Arg("RepoPath")!);
+        config=Configuration.Load(Arg("ConfigPath")!,repo.Root);
+        output=(Arg("OutputMode")??"compact").ToLowerInvariant();
+        if(output is not ("compact" or "balanced" or "detailed") ||
+            !int.TryParse(Arg("HeartbeatSeconds")??"30",out heartbeat) || heartbeat<0 ||
+            (Arg("ColorMode")??"Auto").ToLowerInvariant() is not ("auto" or "never" or "ansi" or "always" or "host"))
+            throw new ArgumentException("Invalid output mode, color mode or heartbeat interval.");
+        using var lease=repo.Acquire(Has("RequalificationDryRun"));
+        void Cancel(object? sender,ConsoleCancelEventArgs e)
         {
-            var data = ps.Streams.Information[e.Index].MessageData;
-            if (data is not HostInformationMessage host) { Console.WriteLine(data); return; }
-            var previous = Console.ForegroundColor;
-            bool color = !Console.IsOutputRedirected && host.ForegroundColor.HasValue;
-            try
+            e.Cancel=true;
+            terminal?.Interrupt();
+            stop.Cancel();
+        }
+        session.Report=Report;
+        Console.CancelKeyPress+=Cancel;
+        try { return Start(); }
+        finally { Console.CancelKeyPress-=Cancel; terminal?.Dispose(); stop.Dispose(); }
+    }
+
+    JsonObject Start()
+    {
+        Runs.RequireExternal(config.LogRoot,repo.Root);
+        // An interrupted analysis may have switched branches or detached HEAD.
+        // The recovery pointer lives outside the repository and is tied to this worktree.
+        string? interrupted=null;
+        if(File.Exists(RecoveryPointer))
+        {
+            var pointer=Runs.Read(RecoveryPointer);
+            var file=pointer.Text("Path");
+            var candidate=Runs.Read(file);
+            if(!Runs.Same(candidate.Text("RepoPath"),repo.Root))throw new InvalidDataException("Foreign recovery pointer.");
+            if(candidate["ActiveRoleCall"] is {} active && active.Text("CallId")==pointer.Text("CallId") &&
+                active.Text("Role") is "Reviewer" or "Critic")
             {
-                if (color) Console.ForegroundColor = host.ForegroundColor!.Value;
-                if (host.NoNewLine == true) Console.Write(host.Message);
-                else Console.WriteLine(host.Message);
+                if(Has("NewRun"))throw new InvalidOperationException("Resume interrupted analysis before starting another run.");
+                interrupted=file;
             }
-            finally { if (color) Console.ForegroundColor = previous; }
-        };
-        bind(ps);
-        ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; ps.BeginStop(null, null); };
-        if (worker) Console.CancelKeyPress += handler;
+        }
+        var branch=interrupted==null?repo.Branch:Runs.Read(interrupted).Text("Branch");
+        if(branch.Length==0) throw new InvalidOperationException("Check out a branch before starting a review.");
+        var key=OperatingSystem.IsWindows()?repo.Root.ToUpperInvariant():repo.Root;
+        var parent=Path.Combine(config.LogRoot,Hash(key+"\n"+branch)[..20]);
+        ledger=Path.Combine(parent,"ledger-v2.json");
+        var latest=Directory.Exists(parent)?Directory.EnumerateDirectories(parent)
+            .Select(d=>Path.Combine(d,"run-v1.json")).Where(File.Exists).OrderDescending(StringComparer.Ordinal).FirstOrDefault():null;
+        if(latest!=null && !Has("NewRun"))
+        {
+            state=Runs.Read(latest).AsObject();
+            if(state.Text("Status")!="completed") path=latest;
+        }
+        if(interrupted!=null && (path=="" || !Runs.Same(interrupted,path)))
+            throw new InvalidDataException("Resume the interrupted analysis with its original profile.");
+        session.CheckResume(path,repo.Root,branch);
+        var fresh=path.Length==0;
+        var setting=Arg("ReviewBase")??(fresh?config.ReviewBase:state.Text("ReviewBaseSetting"));
+        var reviewBase=setting.Equals("Auto",StringComparison.OrdinalIgnoreCase)
+            ? fresh?repo.AutomaticBase:state.Text("ReviewBase") : setting;
+        var commit=interrupted!=null?state.Text("ReviewBaseCommit"):repo.Resolve(reviewBase);
+        var speed=(Arg("Speed")??(fresh?"standard":state.Text("Speed"))).ToLowerInvariant();
+        if(speed is not ("standard" or "fast")) throw new ArgumentException("Expected standard or fast speed.");
+        var task=Arg("TaskContext")??(fresh?"":state.Text("TaskContext"));
+        string Fingerprint(string context)=>config.Fingerprint(setting,Arg("ReviewerInstructions"),context);
+        if(!fresh)
+        {
+            if(state.Text("Format")!="reviewloop-dotnet-1" || !Runs.Same(state.Text("RepoPath"),repo.Root)
+                || !Runs.Same(Path.GetDirectoryName(path)!,Root) || state.Text("RunId")!=Path.GetFileName(Root)
+                || branch!=state.Text("Branch") || reviewBase!=state.Text("ReviewBase") || commit!=state.Text("ReviewBaseCommit")
+                || state.Text("ExecutionFingerprint")!=Fingerprint(state.Text("TaskContext")))
+                throw new InvalidDataException("Incompatible checkpoint. Check the program, profile, repository, branch and review base.");
+            settings=state["ModelSettings"]!.Deserialize<ModelSettings>()!;
+            config.RequireCompatibleTier(Arg("ModelTier"),settings);
+            op=new Operator(state);
+            _=op.Data;
+            _=Work.Array("Orders");
+            FindingLedger.Validate(Ledger);
+            if(Arg("RequalifyExternalRefChange") is {} evidence)
+            {
+                var plan=repo.Requalify(state,path,evidence,Has("RequalificationDryRun"));
+                if(plan.Text("Status")=="requalified")
+                {
+                    state["ActiveRoleCall"]=null;
+                    state["Expected"]=state["RequalifiedCandidate"]!.DeepClone();
+                    Retain();
+                    state["UpdatedAt"]=Stamp;
+                    Write(path,state);
+                }
+                plan["ExitCode"]=0;
+                if(!Has("Json"))Console.WriteLine(plan);
+                return plan;
+            }
+            if(state["RefFailure"]!=null) throw new InvalidDataException("Unresolved Fixer ref failure. Check external ref requalification evidence.");
+            if(interrupted==null && state["PendingCommit"]==null && repo.Head!=Head)
+                throw new InvalidDataException("Checkpoint HEAD changed. Restore the checkpoint HEAD or use --new on a clean branch.");
+            if(state["Operator"]?["Pause"] is JsonObject pause)
+            {
+                repo.AssertUnchanged(pause.Object("Snapshot"));
+                if(pause["Backup"] is JsonObject backup) repo.ValidateBackup(backup);
+            }
+            if(state["RetainedCandidate"] is JsonObject retained) repo.ValidateBackup(retained.Object("Backup"));
+        }
+        else
+        {
+            if(Has("RequalifyExternalRefChange"))throw new InvalidOperationException("No failed run to requalify.");
+            if(!repo.Clean)throw new InvalidOperationException("A new run requires a clean repository and index.");
+        }
+
+        executable=CodexClient.Resolve(Arg("CodexPath")??"");
+        var selection=fresh?config.SelectTier(Arg("ModelTier")):(settings.Tier,settings.Source);
+        var probe=CodexClient.Probe(executable,selection.Tier=="Auto",stop.Token);
+        if(!fresh)config.ValidateModels(settings,probe.Catalog);
+        if(fresh)
+        {
+            settings=config.InitializeModels(selection,probe.Plan,probe.Catalog);
+            var id=DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+"-"+Guid.NewGuid().ToString("N")[..8];
+            var root=Path.Combine(parent,id);
+            path=Path.Combine(root,"run-v1.json");
+            var snapshot=repo.Snapshot();
+            if(!repo.Clean || snapshot.Text("Branch")!=branch)throw new InvalidOperationException("Repository changed during preflight.");
+            var empty=System.Array.Empty<string>();
+            state=Node(new {Format="reviewloop-dotnet-1",RunId=id,RunRoot=root,RepoPath=repo.Root,Branch=branch,
+                ReviewBase=reviewBase,ReviewBaseSetting=setting,ReviewBaseCommit=commit,ModelSettings=settings,Stage="initialized",
+                StartHead=snapshot.Text("Head"),CurrentHead=snapshot.Text("Head"),Expected=snapshot,ReviewCycle=0,CleanPasses=0,
+                CreatedAt=Stamp,Operator=new {Version=1,Requests=empty,Revisions=new {Reviewer=0,Architect=0,Fixer=0}},
+                ArchitectWork=new {Revision=0,Orders=empty},RoleCalls=empty,Sessions=new {},LoopCommits=empty,
+                ActiveWorkIds=empty,ActiveFindingIds=empty,Critiques=empty}).AsObject();
+            state["Ledger"]=FindingLedger.Load(ledger,repo.Root);
+            Directory.CreateDirectory(root);
+        }
+        op=new Operator(state);
+        if(!fresh && task!=state.Text("TaskContext")) ChangeTask();
+        if(!fresh && speed!=state.Text("Speed"))Report($"Checkpoint speed changed: {state["Speed"]} -> {speed}.");
+        state["Speed"]=speed;
+        state["TaskContext"]=task;
+        state["ExecutionFingerprint"]=Fingerprint(task);
+        state["ReviewCyclesThisInvocation"]=0;
+        state["Status"]="running";
+        state["BlockedReason"]=null;
+        if(session.Release!=null) Report($"Explicit release of user pause {session.Release}.");
+        op.Data["Pause"]=null;
+        Save();
+        session.Register(path);
         try
         {
-            var output = ps.Invoke();
-            if (ps.HadErrors && ps.Streams.Error.Count != 0)
-                throw new InvalidOperationException(ps.Streams.Error[0].ToString());
-            return output.LastOrDefault();
+            Report($"{config.Name} · {branch} · {settings.Tier} ({settings.Source}) · {speed} · base {reviewBase} · HEAD {Head}");
+            foreach(var limit in probe.Limits) Report($"Usage: {limit.UsedPercent}% · reset {limit.ResetsAt}");
+            GateRunner.Preflight(repo,config.HostGates);
+            RecoverCall();
+            return Drive();
         }
-        finally { if (worker) Console.CancelKeyPress -= handler; }
-    }
-
-    internal void Install(bool agreements, string? path)
-    {
-        if (!agreements && path == null && Profiles.LegacyRoot() is { Length: > 0 } previous)
+        catch(Exception ex)
         {
-            Directory.CreateDirectory(Runs.Home);
-            File.WriteAllText(Path.Combine(Runs.Home, "legacy-root.txt"), previous);
+            // Never checkpoint a half-applied role result or transaction on error.
+            state=Runs.Read(path).AsObject();
+            if(state.Text("Status") is "paused" or "completed")throw;
+            state["Status"]="failed";
+            state["BlockedReason"]=Plain(ex.Message);
+            Write(path,state);
+            return Result("failed",2,ex.Message);
         }
-        Invoke(p =>
-        {
-            p.AddCommand(Path.Combine(AppContext.BaseDirectory, agreements
-                ? "install-working-agreements.ps1" : "install-skills.ps1"));
-            if (path != null) p.AddParameter("SkillsPath", path);
-            if (!agreements) p.AddParameter("ExecutablePath", Path.Combine(AppContext.BaseDirectory,
-                OperatingSystem.IsWindows() ? "reviewloop.exe" : "reviewloop"));
-            p.AddCommand("Out-String").AddCommand("Write-Host");
-        });
     }
 
-    internal object DataFile(string path) => Invoke(p => p.AddCommand("Import-PowerShellDataFile")
-        .AddParameter("LiteralPath", path))!.BaseObject;
-
-    internal void Validate(string path) => Invoke(p => p.AddScript("""
-        param($path)
-        & (Get-Module CodexReviewLoop) {
-            param($path)
-            Assert-ReviewLoopConfigValues -Config (Import-ReviewLoopConfig -ConfigPath $path)
-        } $path
-        """).AddArgument(path));
-
-    internal string NextProfile(string directory, string name) => Invoke(p => p.AddScript("""
-        param($directory, $name)
-        & (Get-Module CodexReviewLoop) {
-            param($directory, $name)
-            Get-ReviewLoopNextProfilePath -ProfilesRoot $directory -RepositoryName $name
-        } $directory $name
-        """).AddArgument(directory).AddArgument(name))!.ToString();
-
-    internal string FindProfile(string directory, string repo) => Invoke(p => p.AddScript("""
-        param($directory, $repo)
-        & (Get-Module CodexReviewLoop) {
-            param($directory, $repo)
-            Find-ReviewLoopProfileByRepository -ProfilesRoot $directory -RepoPath $repo
-        } $directory $repo
-        """).AddArgument(directory).AddArgument(repo))?.ToString() ?? "";
-
-    internal string Root(string repo) => Invoke(p => p.AddScript("""
-        param($repo)
-        & (Get-Module CodexReviewLoop) { param($repo) Get-ReviewLoopRepositoryRoot $repo } $repo
-        """).AddArgument(Path.GetFullPath(repo)))!.ToString();
-
-    internal JsonNode Call(string command, IDictionary options)
+    void Check()
     {
-        var result = Invoke(p => p.AddCommand(command).AddParameters(options)
-            .AddCommand("ConvertTo-Json").AddParameter("Depth", 90).AddParameter("Compress"))!;
-        return JsonNode.Parse(result.ToString())!;
+        if(repo.Resolve(state.Text("ReviewBase"))!=state.Text("ReviewBaseCommit"))
+            throw new InvalidOperationException("Review base changed during the run.");
+        repo.AssertUnchanged(state.Object("Expected"));
     }
 
-    internal JsonNode Status(Run run, string? cursor = null)
+    bool Pause(string at)
     {
-        var options = new Hashtable { ["RunRoot"] = run.Root };
-        if (cursor != null) options["Since"] = cursor;
-        return Call("Get-ReviewLoopOperatorStatus", options);
+        var due=op.Pauses(at);
+        if(due.Length==0)return false;
+        bool pending=at=="CommitRecovery";
+        if(!pending)Check();
+        var snapshot=pending?repo.Snapshot():state.Object("Expected");
+        var id=due.Any(r=>r.Flag("UserPause"))?Guid.NewGuid().ToString():"";
+        foreach(var r in due){r["Status"]="reached";r["Reached"]=at;}
+        op.Data["Pause"]=Node(new {RequestIds=due.Select(r=>r.Text("Id")),At=at,Stage,UserPauseId=id,
+            Snapshot=snapshot,Backup=repo.Clean?null:repo.Backup(BackupPath)});
+        repo.AssertUnchanged(snapshot);
+        state["Status"]="paused";
+        Save();
+        return true;
     }
-
-    internal JsonNode Publish(Run run, Intervention input, bool user, bool dashboard = false)
-    {
-        var options = new Hashtable { ["RunRoot"] = run.Root, ["Message"] = input.Message };
-        options["Sender"] = dashboard ? "dashboard" : user ? "cli" : "agent";
-        if (input.RequestId != null) options["Id"] = Guid.Parse(input.RequestId).ToString();
-        switch (input.Action)
-        {
-            case "pause":
-                options["PauseAt"] = input.Target;
-                if (user) options["UserPause"] = true;
-                break;
-            case "message":
-                options["To"] = input.Target;
-                if (input.Required) options["RequireDelivery"] = true;
-                break;
-            case "reassess": options["ReassessArchitect"] = true; break;
-            case "critic": options["RequestCritic"] = true; break;
-            default: throw new ArgumentException("Unknown intervention.");
-        }
-        return Call("Send-ReviewLoopOperatorMessage", options);
-    }
-
-    public void Dispose() => space.Dispose();
 }
-
-internal record Intervention(string Action, string Message, string? Target = null, bool Required = false, string? RequestId = null);

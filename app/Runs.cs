@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -14,13 +12,42 @@ internal record Run(string Id, string Root, string Repo, string Branch, string S
 
 internal static class Runs
 {
-    internal static readonly string Home = Path.GetFullPath(Environment.GetEnvironmentVariable("REVIEWLOOP_HOME")
+    internal static string Home => Path.GetFullPath(Environment.GetEnvironmentVariable("REVIEWLOOP_HOME")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReviewLoop"));
-    internal static readonly string Index = Path.Combine(Home, "index");
+    internal static string Index => Path.Combine(Home, "index");
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    internal static string Id(string path) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-        OperatingSystem.IsWindows() ? Path.GetFullPath(path).ToUpperInvariant() : Path.GetFullPath(path))))[..24];
+    internal static string Id(string path) => Checkpoint.Hash(Canonical(path))[..24];
+
+    // A mailbox or registration can be reached through a junction in any
+    // ancestor, even when the final directory has not yet been created.
+    internal static string Canonical(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var hops = 0;
+        var ancestor = new DirectoryInfo(full);
+        while (ancestor != null)
+        {
+            if (ancestor.Exists && (ancestor.Attributes & FileAttributes.ReparsePoint) != 0 &&
+                ancestor.ResolveLinkTarget(true) is { } target)
+            {
+                if (++hops > 40) throw new InvalidDataException("Too many directory links.");
+                full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
+                    Path.GetRelativePath(ancestor.FullName, full), target.FullName));
+                ancestor = new DirectoryInfo(full);
+            }
+            else ancestor = ancestor.Parent;
+        }
+        return OperatingSystem.IsWindows() ? full.ToUpperInvariant() : full;
+    }
+
+    internal static void RequireExternal(string path, string repo)
+    {
+        var directory = Canonical(path);
+        var root = Canonical(repo);
+        if (directory == root || directory.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException("ReviewLoop storage and the operator mailbox must be outside the reviewed worktree.");
+    }
 
     internal static bool Same(string a, string b) => Path.GetFullPath(a).Equals(Path.GetFullPath(b),
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
@@ -28,14 +55,17 @@ internal static class Runs
     internal static JsonNode Read(string path)
     {
         using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return JsonNode.Parse(stream, documentOptions: new() { MaxDepth = 100 })!;
+        return JsonNode.Parse(stream, documentOptions: new() { MaxDepth = 100, AllowDuplicateProperties = false })
+            ?? throw new InvalidDataException("Expected a JSON document.");
     }
 
     internal static Registration Load(string id)
     {
         if (id.Length != 24 || !id.All(char.IsAsciiHexDigit)) throw new ArgumentException("Invalid run ID.");
         var entry = Read(Path.Combine(Index, id + ".json")).Deserialize<Registration>()!;
-        if (Id(entry.Path) != id) throw new InvalidDataException("Mismatched registration.");
+        if (entry == null || string.IsNullOrEmpty(entry.Path) || !Path.IsPathFullyQualified(entry.Path)
+            || Path.GetFileName(entry.Path) != "run-v1.json" || Id(entry.Path) != id || entry.Arguments == null)
+            throw new InvalidDataException("Mismatched registration.");
         return entry;
     }
 
@@ -57,8 +87,11 @@ internal static class Runs
         var entry = Load(id);
         var state = Read(entry.Path);
         var root = Path.GetDirectoryName(entry.Path)!;
-        if (!Same(root, state["RunRoot"]!.ToString()) || Path.GetFileName(root) != state["RunId"]!.ToString())
+        if (state["Format"]?.ToString() != "reviewloop-dotnet-1" ||
+            state["RunRoot"]?.ToString() is not {Length: > 0} savedRoot ||
+            Canonical(root) != Canonical(savedRoot) || Path.GetFileName(savedRoot) != state["RunId"]?.ToString())
             throw new InvalidDataException("Mismatched run identity.");
+        root = savedRoot;
         bool live = false;
         try
         {
@@ -67,11 +100,14 @@ internal static class Runs
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
             System.ComponentModel.Win32Exception or FileNotFoundException or DirectoryNotFoundException) { }
-        var status = state["Status"]!.ToString();
-        return new(id, root, state["RepoPath"]!.ToString(), state["Branch"]!.ToString(),
-            status, state["Stage"]!.ToString(), (int)state["ReviewCycle"]!, (int)state["CleanPasses"]!,
+        string Field(string key) => state[key]?.GetValue<string>() is { Length: > 0 } value ? value :
+            throw new InvalidDataException($"Missing run field {key}.");
+        int Count(string key) => state[key]?.GetValue<int>() ?? throw new InvalidDataException($"Missing run field {key}.");
+        var status = Field("Status");
+        return new(id, root, Field("RepoPath"), Field("Branch"),
+            status, Field("Stage"), Count("ReviewCycle"), Count("CleanPasses"),
             status == "paused" ? state["Operator"]?["Pause"]?["UserPauseId"]?.ToString() : null,
-            live, state["UpdatedAt"]!.ToString());
+            live, Field("UpdatedAt"));
     }
 
     internal static IEnumerable<Run> List()
@@ -81,7 +117,8 @@ internal static class Runs
         {
             Run run;
             try { run = Get(Path.GetFileNameWithoutExtension(file)); }
-            catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException)
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException or ArgumentException
+                or InvalidOperationException or UnauthorizedAccessException or FormatException)
             {
                 Console.Error.WriteLine($"Unavailable run: {Path.GetFileNameWithoutExtension(file)}");
                 continue;
@@ -107,6 +144,7 @@ public sealed class RunSession : IDisposable
     internal string? ExpectedId { get; init; }
     internal string? Release { get; init; }
     internal bool Monitor { get; init; }
+    internal Action<string> Report { get; set; } = Console.WriteLine;
     string? registered;
     readonly HashSet<string> reported = [];
     readonly CancellationTokenSource stop = new();
@@ -115,6 +153,8 @@ public sealed class RunSession : IDisposable
     // Called after run selection, inside the original repository lock.
     public void CheckResume(string path, string repo, string branch)
     {
+        Runs.RequireExternal(Runs.Home, repo);
+        Runs.RequireExternal(Runs.Index, repo);
         foreach (var run in Runs.List())
             if (!string.IsNullOrEmpty(run.PauseId) && Runs.Same(run.Repo, repo) && run.Branch == branch
                 && (string.IsNullOrEmpty(path) || Runs.Id(path) != run.Id))
@@ -154,7 +194,7 @@ public sealed class RunSession : IDisposable
         registered = path;
         if (Monitor)
         {
-            Console.WriteLine($"Run: {Runs.Id(path)}");
+            Report($"Run: {Runs.Id(path)}");
             watch ??= Task.Run(() => MonitorRequests(path, stop.Token));
         }
     }
@@ -165,21 +205,20 @@ public sealed class RunSession : IDisposable
     {
         try
         {
-            using var observer = new Engine();
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
             var seen = new HashSet<string>();
             while (await timer.WaitForNextTickAsync(token))
             {
                 try
                 {
-                    var status = observer.Status(Runs.Get(Runs.Id(path)));
+                    var status = Operator.ReadStatus(Runs.Get(Runs.Id(path)));
                     foreach (var request in status["Requests"]!.AsArray())
                     {
                         if (request!["Source"]?.ToString() == "mailbox" && seen.Add(request["Id"]!.ToString()))
-                            Console.WriteLine($"Operator: {request["Id"]} {request["Sender"]} {request["Kind"]} {request["Status"]} {Safe.Text(request["Message"]?.ToString() ?? "")}");
+                            Report($"Operator: {request["Id"]} {request["Sender"]} {request["Kind"]} {request["Status"]} {Operator.Summary(request["Message"]?.ToString() ?? "")}");
                     }
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Management.Automation.RuntimeException) { }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException) { }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -201,7 +240,7 @@ public sealed class RunSession : IDisposable
         foreach (var r in requests)
         {
             var summary = $"{r!["Id"]} {r["Sender"]} {r["Kind"]} {r["Status"]?.ToString() ?? r["Deliveries"]?.ToJsonString()}";
-            if (reported.Add(summary)) Console.WriteLine($"Operator: {summary} {Safe.Text(r["Message"]?.ToString() ?? "").ReplaceLineEndings(" ")}");
+            if (reported.Add(summary)) Report($"Operator: {summary} {Operator.Summary(r["Message"]?.ToString() ?? "")}");
         }
     }
 }

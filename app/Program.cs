@@ -42,25 +42,24 @@ internal static class Program
                 case ["ui"]: await Dashboard.Serve(true); break;
                 case ["ui", "--no-browser"]: await Dashboard.Serve(false); break;
                 case ["install"] or ["install-agreements"] or ["install", "--skills-path", _]:
-                    using (var engine = new Engine(null, true))
-                        engine.Install(args[0] == "install-agreements", args.Length == 3 ? Path.GetFullPath(args[2]) : null);
+                    Installation.Install(args[0] == "install-agreements", args.Length == 3 ? Path.GetFullPath(args[2]) : null);
                     break;
                 case ["run", .. var options]: return Run(options);
                 case ["release", var id, var pause]:
-                    return Run(Runs.Resume(id, Guid.Parse(pause).ToString()), id, pause);
+                    return Run(Runs.Resume(id, Guid.Parse(pause).ToString()), id, Guid.Parse(pause).ToString());
                 case ["resume", var id]: return Run(Runs.Resume(id, null), id);
                 case ["list"]: Console.WriteLine(JsonSerializer.Serialize(Runs.List(), Runs.Json)); break;
                 case ["migrate", var source, var dest]:
-                    using (var engine = new Engine()) Profiles.Import(engine, source, dest, null);
+                    Profiles.Import(source, dest, null);
                     break;
                 case ["migrate", var source, var dest, "--from-root", var root]:
-                    using (var engine = new Engine()) Profiles.Import(engine, source, dest, root);
+                    Profiles.Import(source, dest, root);
                     break;
                 case ["status", var id]:
-                    using (var engine = new Engine()) Console.WriteLine(engine.Status(Runs.Get(id)).ToJsonString());
+                    Console.WriteLine(Operator.ReadStatus(Runs.Get(id)).ToJsonString());
                     break;
                 case ["status", var id, "--since", var since]:
-                    using (var engine = new Engine()) Console.WriteLine(engine.Status(Runs.Get(id), since).ToJsonString());
+                    Console.WriteLine(Operator.ReadStatus(Runs.Get(id), since).ToJsonString());
                     break;
                 case ["message" or "pause" or "critic" or "reassess", ..]: Send(args); break;
                 default: throw new ArgumentException("Unknown command or invalid arguments. See reviewloop --help.");
@@ -100,8 +99,7 @@ internal static class Program
                 default: throw new ArgumentException("Unsupported intervention option.");
             }
         }
-        using var engine = new Engine();
-        Console.WriteLine(engine.Publish(Runs.Get(args[1]), new(args[0], text, target, required, request), user));
+        Console.WriteLine(Operator.Publish(Runs.Get(args[1]), new(args[0], text, target, required, request), user, false));
     }
 
     static int Run(string[] args, string? id = null, string? pause = null)
@@ -142,14 +140,13 @@ internal static class Program
         }
         bool json = parameters.ContainsKey("Json");
         using var session = new RunSession { ExpectedId = id, Release = pause, Monitor = !json };
-        using var engine = new Engine(session, !json);
-        var repo = engine.Root(path);
-        var config = Profiles.Resolve(engine, repo, (string?)parameters["ConfigPath"],
+        var repo = Profiles.Root(path);
+        var config = Profiles.Resolve(repo, (string?)parameters["ConfigPath"],
             id != null || parameters.ContainsKey("RequalifyExternalRefChange"));
         parameters["RepoPath"] = repo;
         parameters["ConfigPath"] = config;
         session.Arguments = ["--repo", repo, "--config", config, .. resume];
-        var result = engine.Call("Invoke-CodexReviewLoop", parameters);
+        var result = new Engine(session, parameters).Run();
         if (json) Console.WriteLine(result.ToJsonString());
         return (int)result["ExitCode"]!;
     }

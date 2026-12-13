@@ -75,12 +75,10 @@ internal static class Dashboard
         }
         app.MapGet("/api/runs", () => Runs.List().OrderByDescending(r => r.Updated).ToArray());
         app.MapGet("/api/run/{id}", (string id) => Detail(Runs.Get(id)));
-        using var reader = new Engine();
         app.MapGet("/api/run/{id}/pending", (string id) =>
         {
-            lock (reader)
             {
-                var requests = reader.Status(Runs.Get(id))["Requests"]!;
+                var requests = Operator.ReadStatus(Runs.Get(id))["Requests"]!;
                 Safe.Clean(requests);
                 return Results.Json(requests);
             }
@@ -99,15 +97,14 @@ internal static class Dashboard
                 Runs.Resume(id, command.Target);
                 var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
                 if (Path.GetFileNameWithoutExtension(info.FileName) == "dotnet")
-                    info.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+                    info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "reviewloop.dll"));
                 info.ArgumentList.Add(string.IsNullOrEmpty(command.Target) ? "resume" : "release");
                 info.ArgumentList.Add(id);
                 if (!string.IsNullOrEmpty(command.Target)) info.ArgumentList.Add(Guid.Parse(command.Target).ToString());
                 using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start worker.");
                 return Results.Accepted();
             }
-            using var engine = new Engine();
-            return Results.Ok(new { requestId = engine.Publish(run, command, true, dashboard: true) });
+            return Results.Ok(new { requestId = Operator.Publish(run, command, true, dashboard: true) });
         });
         await app.StartAsync();
         address = app.Urls.Single();
@@ -132,8 +129,7 @@ internal static class Dashboard
     static object Detail(Run run)
     {
         var state = Runs.Read(Runs.Load(run.Id).Path);
-        var path = Path.Combine(Path.GetDirectoryName(run.Root)!, "ledger-v2.json");
-        var findings = File.Exists(path) ? Runs.Read(path)["Findings"] : null;
+        var findings = state["Ledger"]?["Findings"];
         var selected = new JsonObject();
         foreach (var key in new[] { "TaskContext","ArchitectWork","RoleCalls","ActiveRoleCall","ActiveCriticCall",
             "ReviewBase","ReviewBaseCommit","CurrentHead","ModelSettings","LastReview","LastFixerResult",
