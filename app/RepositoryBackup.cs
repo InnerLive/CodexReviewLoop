@@ -70,7 +70,8 @@ internal sealed partial class Repository
     }
 
     static Dictionary<string, string[]> RefMap(JsonObject snapshot) =>
-        Values(snapshot["Refs"]).Select(row => row.Split(' ', 3)).ToDictionary(parts => parts[0], StringComparer.Ordinal);
+        Values(ProtectedSnapshot(snapshot)["Refs"]).Select(row => row.Split(' ', 3))
+            .ToDictionary(parts => parts[0], StringComparer.Ordinal);
 
     void RestoreRefs(JsonObject baseline, JsonObject current)
     {

@@ -63,7 +63,7 @@ internal sealed partial class Engine
             }
             if(Work["Goal"]==null)
             {
-                Call("Architect","orientation","architecture-orientation-v1",Prompt("architect-orientation",("CONTEXT",Context)));
+                Call("Architect","orientation","architecture-orientation-v1",Prompt("architect-orientation",("CONTEXT",RepositoryContext(includeCommits:true))));
                 Save();
                 continue;
             }
@@ -88,7 +88,7 @@ internal sealed partial class Engine
                     break;
                 case "planning":
                     var advice=Call("Architect","advice","architecture-advice-v3",Prompt("architect",
-                        ("FINDINGS",state.Text("ActiveReviewText")),("REPOSITORY_CONTEXT",Context))).Object("StructuredResult");
+                        ("FINDINGS",state.Text("ActiveReviewText")),("REPOSITORY_CONTEXT",RepositoryContext()))).Object("StructuredResult");
                     state["ActiveStrategy"]=advice.DeepClone();
                     state["ActiveWorkIds"]=advice["selectedWorkIds"]!.DeepClone();
                     if(op.Data["InterruptedFixerCall"] is {} fixer)
@@ -205,6 +205,7 @@ internal sealed partial class Engine
             AddFinding($"Codex review cycle {Cycle}",review.Text("FinalMessage"),"review");
             state["ActiveReviewText"]=review.Text("FinalMessage");
             state["RetainedCandidate"]=null;
+            state.Remove("RequalifiedCandidate");
             BeginWork();
             return;
         }
@@ -212,6 +213,13 @@ internal sealed partial class Engine
         if(state["RetainedCandidate"]!=null)
         {
             state["RetainedCandidate"]=null;
+            if(state.Remove("RequalifiedCandidate"))
+            {
+                // Approval of a ref delta does not confer Fixer success.
+                // Replan any remaining orders and verify the candidate afresh.
+                BeginWork(required:!Open.Any());
+                return;
+            }
             state["ActiveFixAttempt"]=1;
             var result=state["LastFixerResult"];
             Stage=result==null || op.Due("Fixer").Any()?"strategy_ready":
@@ -264,7 +272,8 @@ internal sealed partial class Engine
         Stage="strategy_ready";
     }
 
-    object FixContext=>new {findings=state.Text("ActiveReviewText"),architectAdvice=state["ActiveStrategy"]?.Pick("summary","approach","steps","considerations")};
+    JsonObject FixContext=>Node(new {findings=state.Text("ActiveReviewText"),
+        architectAdvice=state["ActiveStrategy"]?.Pick("summary","approach","steps","considerations")}).AsObject();
 
     void Fix()
     {
@@ -287,8 +296,14 @@ internal sealed partial class Engine
 
     void Assess(bool completion)
     {
+        var context = new JsonObject();
+        if (!completion && Sessions.Text("Architect") == "")
+        {
+            context = FixContext;
+            context["repositoryContext"] = RepositoryContext();
+        }
         var prompt=completion?Prompt("architect-completion",("CONTEXT",new {statePath=path,cleanPasses=state.Number("CleanPasses"),lessonsLearned=Lessons})):
-            Prompt("architect-assessment",("CONTEXT",Sessions.Text("Architect")==""?FixContext:new {}),("FIXER_RESULT",state["LastFixerResult"]));
+            Prompt("architect-assessment",("CONTEXT",context),("FIXER_RESULT",state["LastFixerResult"]));
         var record=Call("Architect",completion?"completion":"assessment","architecture-assessment-v2",prompt);
         var result=record.Object("StructuredResult").DeepClone().AsObject();
         result["WorkRevision"]=Work.Number("Revision");

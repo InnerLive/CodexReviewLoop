@@ -39,9 +39,18 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
     JsonObject Result(string status,int exitCode,string reason)
     {
         Report($"{status} · {reason}");
+        string[] steps=exitCode switch
+        {
+            0=>[],
+            2 when state.Array("RoleCalls").LastOrDefault().Text("FailureKind")=="cyber_safeguard"=>
+                ["Review the provider notice and retain the failed checkpoint. Wait for authorization before any explicit retry."],
+            4=>[$"reviewloop resume {Runs.Id(path)}"],
+            _=>[$"reviewloop status {Runs.Id(path)}"]
+        };
+        foreach(var step in steps)Report(step);
         return Node(new {Status=status,ExitCode=exitCode,Reason=Plain(reason),RunRoot=Root,StatePath=path,
             LedgerPath=ledger,ReviewCycles=Cycle,CleanPasses=state.Number("CleanPasses"),
-            NextSteps=exitCode==0?System.Array.Empty<string>():new []{$"reviewloop status {Runs.Id(path)}"}}).AsObject();
+            NextSteps=steps}).AsObject();
     }
 
     internal JsonObject Run()
@@ -139,6 +148,21 @@ internal sealed partial class Engine(RunSession session, Hashtable parameters)
                     state["ActiveRoleCall"]=null;
                     state["Expected"]=state["RequalifiedCandidate"]!.DeepClone();
                     Retain();
+                    state["LastFixerResult"]=null;
+                    state["ActiveStrategy"]=null;
+                    state["ActiveWorkIds"]=new JsonArray();
+                    state["ActiveFixAttempt"]=0;
+                    state["CleanHead"]="";
+                    state["Status"]="running";
+                    state["BlockedReason"]=null;
+                    Work["OverallAssessment"]=null;
+                    Sessions.Remove("Fixer");
+                    // Copying a large candidate may take time. Revalidate the
+                    // evidence, receipt and unchanged source checkpoint first.
+                    var verified=repo.Requalify(state,path,evidence,dryRun:true);
+                    if(verified.Text("Status")!="already_requalified" ||
+                        verified.Text("StateSha256")!=plan.Text("StateSha256"))
+                        throw new InvalidDataException("Requalification evidence changed during candidate backup.");
                     state["UpdatedAt"]=Stamp;
                     Write(path,state);
                 }

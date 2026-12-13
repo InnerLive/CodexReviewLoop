@@ -192,14 +192,79 @@ public sealed class RepositoryTests : RepositoryFixture
         Assert.Equal("missing", Repository.LeaseStatus(Repo.Root, distinguishMissing: true));
         Assert.Throws<InvalidOperationException>(() => Repo.Acquire(dryRun: true));
         Assert.False(File.Exists(path));
-        using (Repo.Acquire())
+        using (var lease = Repo.Acquire())
         {
+            Assert.Equal(0x80000001u, Repository.Lease.RequiredFlags);
+            Assert.Equal(OperatingSystem.IsWindows(), lease.SystemAwake);
             Assert.Equal("held", Repository.LeaseStatus(Repo.Root));
             Assert.Throws<InvalidOperationException>(() => new Repository(Repo.Root).Acquire());
         }
         Assert.Equal("free", Repository.LeaseStatus(Repo.Root));
         using var probe = Repo.Acquire(dryRun: true);
+        Assert.False(probe.SystemAwake);
         Assert.Equal("held", Repository.LeaseStatus(Repo.Root));
+    }
+
+    [Fact]
+    public void FullCapturedInventoryIsValidatedBeforeOnlyTurnDiffRowsAreExcluded()
+    {
+        const string old = "refs/codex/turn-diffs/captures/old/base";
+        Git("update-ref", old, Repo.Head);
+        var snapshot = Repo.Snapshot();
+        var inventory = Git("for-each-ref", "--format=%(refname) %(objectname) %(symref)").Split('\n');
+        var rows = inventory.Select(row => string.Join(' ', row.Split(' ', 3).Take(2)));
+        snapshot["Refs"] = Checkpoint.Node(inventory);
+        snapshot["RefsFingerprint"] = Checkpoint.Hash(string.Join('\n', rows.Order(StringComparer.InvariantCultureIgnoreCase)));
+        var captured = snapshot.ToJsonString();
+        Git("update-ref", "-d", old);
+        Git("update-ref", "refs/codex/turn-diffs/captures/new/base", Repo.Head);
+        Repo.AssertUnchanged(snapshot);
+        Assert.Equal(captured, snapshot.ToJsonString());
+
+        var forged = snapshot.DeepClone().AsObject();
+        forged["RefsFingerprint"] = new string('0', 64);
+        Assert.Contains("fingerprint", Assert.Throws<InvalidDataException>(() => Repo.AssertUnchanged(forged)).Message);
+        var modified = snapshot.DeepClone().AsObject();
+        modified.Array("Refs")[System.Array.FindIndex(inventory, row => row.StartsWith(old, StringComparison.Ordinal))] =
+            $"{old} {new string('0', Repo.Head.Length)} ";
+        Assert.Contains("fingerprint", Assert.Throws<InvalidDataException>(() => Repo.AssertUnchanged(modified)).Message);
+        var missing = snapshot.DeepClone().AsObject();
+        missing.Remove("Refs");
+        Assert.Throws<InvalidOperationException>(() => Repo.AssertUnchanged(missing));
+        foreach (var name in new[] { "refs/tags/concurrent", "refs/codex/turn-diffs-other/base" })
+        {
+            Git("update-ref", name, Repo.Head);
+            Assert.Throws<InvalidOperationException>(() => Repo.AssertUnchanged(snapshot));
+            Git("update-ref", "-d", name);
+        }
+        Write("a.txt", "concurrent edit");
+        Assert.Throws<InvalidOperationException>(() => Repo.AssertUnchanged(snapshot));
+        Write("a.txt", "a");
+        Write("new.txt", "unexpected");
+        Assert.Throws<InvalidOperationException>(() => Repo.AssertUnchanged(snapshot));
+        File.Delete(FileAt("new.txt"));
+        Git("update-index", "--assume-unchanged", "a.txt");
+        Assert.Throws<InvalidOperationException>(() => Repo.AssertUnchanged(snapshot));
+    }
+
+    [Fact]
+    public void AnalysisRecoveryPreservesStagedContentEvenWhenWorktreeMatchesHead()
+    {
+        Write("a.txt", "staged intermediate content");
+        Git("add", "a.txt");
+        Write("a.txt", "a");
+        Write("new.txt", "owned progress");
+        var backup = Repo.Backup(Logs);
+        var root = Path.GetDirectoryName(backup.Text("Manifest"))!;
+        Assert.True(File.Exists(Path.Join(root, "files", "new.txt")));
+        var manifest = Runs.Read(backup.Text("Manifest"));
+        Assert.Equal(manifest.Text("IndexSha256"), Proof(Path.Join(root, "index")).Text("Sha256"));
+        Write("new.txt", "reviewer mutation");
+        Repo.Restore(backup);
+        Repo.AssertUnchanged(backup.Object("Snapshot"));
+        Assert.Equal("owned progress", File.ReadAllText(FileAt("new.txt")));
+        Assert.Equal("a", File.ReadAllText(FileAt("a.txt")));
+        Assert.Equal("staged intermediate content", Git("show", ":a.txt"));
     }
 
     [Fact]

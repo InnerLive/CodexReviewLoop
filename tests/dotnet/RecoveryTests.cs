@@ -75,25 +75,27 @@ public sealed class RecoveryTests
     }
 
     [Fact]
-    public async Task FailedGatePreservesWorkAndResumesWithoutRepeatingFixerOrTest()
+    public async Task FailedGatePreservesWorkAndRequiresNewReviewBeforeAcceptance()
     {
         using var f=new Fixture();
+        f.Configure(max:1);
         f.Queue(Finding,Advice,f.Repair(),Accept);
         File.WriteAllText(f.Profile,File.ReadAllText(f.Profile).Replace("Arguments=[\"gate\",","Arguments=[\"fail\","));
-        var run=await f.Run(2);
+        var run=await f.Run(4);
         var state=Runs.Read(run.Text("StatePath"));
-        Assert.Contains("Fixture gate",run.Text("Reason"));
-        Assert.Equal("verified",state.Text("Stage"));
+        Assert.Equal("Fixture gate",state["LastCommand"].Text("Name"));
+        Assert.Equal(7,state["LastCommand"]!.Number("ExitCode"));
+        Assert.Equal("review_round_requested",state.Text("Stage"));
         Assert.Equal("open",state["ArchitectWork"]!.Rows("Orders").Single().Text("status"));
         Assert.Equal("open",state["Ledger"]!.Rows("Findings").Single().Text("Status"));
         Assert.Equal(f.Head,f.Git("rev-parse","HEAD"));
         f.Configure();
-        f.Queue(Clean);
+        f.Queue(Clean,Accept,Clean);
         await f.Run();
         f.Drained();
         Assert.Single(File.ReadAllLines(f.Test));
         Assert.Single(f.Calls,c=>c.Text("schemaPath").Contains("fixer-result"));
-        Assert.Single(f.Calls,c=>c.Text("schemaPath").Contains("assessment"));
+        Assert.Equal(2,f.Calls.Count(c=>c.Text("schemaPath").Contains("assessment")));
         Assert.Equal("1",f.Git("rev-list","--count",f.Head+"..HEAD"));
     }
 

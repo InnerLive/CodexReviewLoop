@@ -92,7 +92,7 @@ internal sealed partial class Repository
     static void CheckCommittedRefs(JsonObject before, JsonObject current)
     {
         var target = Required(before, "HeadRef");
-        var expected = Values(before["Refs"]).Select(row =>
+        var expected = Values(ProtectedSnapshot(before)["Refs"]).Select(row =>
         {
             var fields = row.Split(' ', 3);
             return target.Length != 0 && (fields[0] == target || fields[2] == target)

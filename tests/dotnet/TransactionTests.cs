@@ -214,6 +214,19 @@ public sealed class TransactionGateTests : RepositoryFixture
         Assert.Empty(recovery);
     }
 
+    [Fact]
+    public void InvalidLaunchIsDetectedBeforeAnyGateCheckpoint()
+    {
+        var path = Path.Join(Logs, OperatingSystem.IsWindows() ? "gate.cmd" : "gate");
+        File.WriteAllText(path, "");
+        var gate = new HostGate("Cannot launch", path, ["a&b"], ChangePolicy.Fail);
+        Assert.Throws<InvalidOperationException>(() => GateRunner.Preflight(Repo, [gate]));
+        var exit = GateRunner.Run(Repo, recovery, () => throw new Exception("unexpected checkpoint"),
+            Logs, path, gate.Arguments, "Fail", [], 10, default, name: TestName);
+        Assert.Equal(-1, exit);
+        Assert.Empty(recovery);
+    }
+
     [Theory]
     [InlineData("Host gate", "RestoreMatching")]
     [InlineData(TestName, "RestoreAll")]

@@ -48,16 +48,22 @@ internal sealed partial class Engine
         Stage="tested";
     }
 
-    void Gates()
+    bool Gates(bool repairable=false)
     {
         Check();
         foreach(var gate in config.HostGates)
         {
             var code=Execute(gate);
-            if(code!=0)throw new InvalidOperationException($"Host gate '{gate.Name}' failed with exit {code}. See terminal.log.");
+            if(code==0)continue;
+            var feedback=$"Host gate '{gate.Name}' failed with exit {code}. "+state["LastCommand"].Text("Excerpt");
+            if(!repairable || code<0)throw new InvalidOperationException(feedback);
+            op.Data["Boundary"]=null;
+            Reject(feedback);
+            return false;
         }
         ValidateExecution();
         Check();
+        return true;
     }
 
     internal static string Message(string prefix,JsonObject proposal,JsonObject fixer,JsonObject[] findings,string[] gates)
@@ -89,7 +95,7 @@ internal sealed partial class Engine
 
     void PrepareCommit()
     {
-        Gates();
+        if(!Gates(repairable:true))return;
         var message=Message(config.CommitMessagePrefix,state.Object("Assessment").Object("commitMessage"),
             state.Object("LastFixerResult"),Findings.ToArray(),config.HostGates.Select(g=>g.Name).ToArray());
         state["PendingCommit"]=Node(new {Before=state["Expected"],PreHead=Head,Message=message,Gates=config.HostGates});

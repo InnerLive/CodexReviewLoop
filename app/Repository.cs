@@ -54,7 +54,7 @@ internal sealed partial class Repository
             throw new InvalidOperationException($"git {args[0]} failed: {Safe.Text(result.Stderr.Trim())}");
     }
 
-    public IDisposable Acquire(bool dryRun = false)
+    public Lease Acquire(bool dryRun = false)
     {
         var path = LeasePath;
         if (dryRun && !File.Exists(path))
@@ -89,21 +89,23 @@ internal sealed partial class Repository
         return "unknown";
     }
 
-    sealed class Lease : IDisposable
+    internal sealed class Lease : IDisposable
     {
         [DllImport("kernel32.dll")]
         static extern uint SetThreadExecutionState(uint flags);
 
+        internal const uint Continuous = 0x80000000;
+        internal const uint RequiredFlags = Continuous | 0x00000001;
+        internal bool SystemAwake { get; }
         readonly FileStream file;
-        readonly bool awake;
         public Lease(FileStream file, bool keepAwake)
         {
             this.file = file;
-            awake = keepAwake && OperatingSystem.IsWindows() && SetThreadExecutionState(0x80000001) != 0;
+            SystemAwake = keepAwake && OperatingSystem.IsWindows() && SetThreadExecutionState(RequiredFlags) != 0;
         }
         public void Dispose()
         {
-            try { if (awake) SetThreadExecutionState(0x80000000); }
+            try { if (SystemAwake) SetThreadExecutionState(Continuous); }
             finally { file.Dispose(); }
         }
     }
@@ -122,12 +124,33 @@ internal sealed partial class Repository
         Checkpoint.Hash(string.Join('\n', refs.Select(row => string.Join(' ', row.Split(' ', 3).Take(2)))
             .Order(StringComparer.InvariantCultureIgnoreCase)));
 
+    static string[] ProtectedRefs(IEnumerable<string> rows) =>
+        rows.Where(row => !row.StartsWith("refs/codex/turn-diffs/", StringComparison.Ordinal)).ToArray();
+
+    // A retained snapshot may include Codex turn-diff captures. Validate the
+    // complete original two-field hash before excluding those transient rows.
+    // Never edit the original evidence or infer rows from a fingerprint alone.
+    static JsonObject ProtectedSnapshot(JsonObject captured)
+    {
+        if (captured["Refs"] == null || captured["RefsFingerprint"] == null)
+            throw new InvalidOperationException("Missing repository ref inventory or fingerprint.");
+        var rows = Values(captured["Refs"]);
+        if (RefHash(rows) != Required(captured, "RefsFingerprint"))
+            throw new InvalidDataException("Captured ref inventory does not match its fingerprint.");
+        var refs = ProtectedRefs(rows);
+        if (refs.Length == rows.Length) return captured;
+        var view = captured.DeepClone().AsObject();
+        view["Refs"] = Checkpoint.Node(refs);
+        view["RefsFingerprint"] = RefHash(refs);
+        return view;
+    }
+
     string[] Refs()
     {
         var result = Query("for-each-ref", "--sort=refname", "--format=%(refname) %(objectname) %(symref)");
         if (result.Stderr.Length != 0 || result.Stdout.Contains('\uFFFD'))
             throw new InvalidDataException("Incomplete Git ref inventory.");
-        return result.Lines.Where(row => !row.StartsWith("refs/codex/turn-diffs/", StringComparison.Ordinal)).ToArray();
+        return ProtectedRefs(result.Lines);
     }
 
     string[] Paths(params string[] args)
@@ -223,6 +246,11 @@ internal sealed partial class Repository
     static readonly string[] IdentityFields = ["Head", "HeadRef", "Branch", "RefsFingerprint", "Refs"];
     static void Check(JsonObject before, JsonObject after, params string[] fields)
     {
+        if (fields.Contains("Refs"))
+        {
+            before = ProtectedSnapshot(before);
+            after = ProtectedSnapshot(after);
+        }
         foreach (var field in fields)
             if (before[field] == null || !JsonNode.DeepEquals(before[field], after[field]))
                 throw new InvalidOperationException($"Repository {field} changed. Refusing to proceed.");

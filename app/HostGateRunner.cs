@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 
 namespace ReviewLoop;
@@ -24,12 +25,21 @@ internal static class GateRunner
     {
         foreach (var gate in gates)
         {
-            try { Resolve(repo, gate.FilePath); }
-            catch (Exception e) when (e is IOException or ArgumentException)
+            try { Prepare(repo, gate.FilePath, gate.Arguments); }
+            catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
             {
                 throw new InvalidOperationException($"Host gate '{gate.Name}' cannot start. Check executable '{gate.FilePath}'.", e);
             }
         }
+    }
+
+    static ProcessStartInfo Prepare(Repository repo, string executable, string[] arguments)
+    {
+        var path = Resolve(repo, executable);
+        if (!OperatingSystem.IsWindows() && !path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+            (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+            throw new UnauthorizedAccessException("Missing execute permission: " + path);
+        return CodexClient.Launcher(path, arguments, repo.Root, clearHelpers: false);
     }
 
     internal static int Run(Repository repo, JsonObject recovery, Action save, string directory,
@@ -39,9 +49,9 @@ internal static class GateRunner
     {
         if (recovery.Count != 0) Recover(repo, recovery, save, executable, arguments, mode, patterns, name);
         token.ThrowIfCancellationRequested();
-        string path;
-        try { path = Resolve(repo, executable); }
-        catch (Exception e) when (e is IOException or ArgumentException)
+        ProcessStartInfo info;
+        try { info = Prepare(repo, executable, arguments); }
+        catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
         {
             log?.Invoke(Safe.Text($"{name} could not start: {e.Message}"));
             return -1;
@@ -59,7 +69,6 @@ internal static class GateRunner
         ProcessResult result;
         try
         {
-            var info = CodexClient.Launcher(path, arguments, repo.Root, clearHelpers: false);
             result = ProcessRunner.Run(info, stdout, stdout + ".stderr.txt", inactivitySeconds, token,
                 status: log, displayName: name);
         }
