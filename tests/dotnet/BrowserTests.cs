@@ -58,6 +58,13 @@ internal static class BrowserTests
             var errors = new ConcurrentQueue<string>();
             page.PageError += (_, error) => errors.Enqueue(error);
             page.SetDefaultTimeout(11000);
+            async Task Capture(string suffix)
+            {
+                if (Environment.GetEnvironmentVariable("REVIEWLOOP_SCREENSHOT") is { Length: > 0 } path)
+                    await page.ScreenshotAsync(new() { Path = Path.ChangeExtension(path, suffix + ".png"), FullPage = suffix != "pause" });
+            }
+            async Task Tab(string name) =>
+                await page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true }).ClickAsync();
             var file = new Uri(launcher).AbsoluteUri;
             await page.GotoAsync(file);
             await page.Locator("#detail").WaitForAsync();
@@ -70,6 +77,14 @@ internal static class BrowserTests
             {
                 Assert.Equal(1, await page.Locator("#runs button").CountAsync());
                 await page.GetByText("Inspect the accepted patch").First.WaitForAsync();
+                Assert.Contains("Release", await page.Locator("#resume").InnerTextAsync());
+                await Capture("paused");
+                await Tab("Tests");
+                await page.GetByText("Targeted test · Passed").First.WaitForAsync();
+                Assert.Contains("gate-", await page.Locator(".evidence select").InputValueAsync());
+                await page.Locator("#panel .box pre").Filter(new() { HasNotText = "Loading" }).WaitForAsync();
+                Assert.DoesNotContain("unavailable", await page.Locator("#panel .box pre").InnerTextAsync());
+                await Tab("Overview");
                 var denied = await page.APIRequest.PostAsync($"{ticket.Origin}/api/run/{id}/actions", new()
                 {
                     Headers = headers,
@@ -82,9 +97,15 @@ internal static class BrowserTests
                 await page.Locator("#resume").ClickAsync();
                 Assert.Empty(await page.Locator("#notice").InnerTextAsync());
                 accept = true;
-                await page.Locator("#resume").ClickAsync();
-                await page.Locator("#notice").Filter(new() { HasText = "Resume requested" }).WaitForAsync();
+                var accepted = await page.RunAndWaitForResponseAsync(() => page.Locator("#resume").ClickAsync(),
+                    $"{ticket.Origin}/api/run/{id}/actions");
+                Assert.Equal(202, accepted.Status);
                 await page.Locator("#empty").WaitForAsync(new() { Timeout = 65000 });
+                await page.Locator("#state").Filter(new() { HasText = "Completed" }).WaitForAsync();
+                Assert.True(await page.Locator("#control").IsHiddenAsync());
+                Assert.Empty(await page.Locator("#notice").InnerTextAsync());
+                Assert.DoesNotContain("schemaVersion", await page.Locator("#panel").InnerTextAsync());
+                await Capture("finished");
             }
             else
             {
@@ -96,26 +117,68 @@ internal static class BrowserTests
                 Assert.Equal(403, replay.Status);
                 await other.CloseAsync();
                 Assert.Equal(2, await page.Locator("#runs button").CountAsync());
+                Assert.Equal(2, await page.Locator("#runs .context").CountAsync());
+                await page.Locator($"#runs button:not([data-id='{id}'])").ClickAsync();
+                await page.Locator("#detail").WaitForAsync();
+                await page.Locator("#control").ClickAsync();
+                await page.Locator("#message").FillAsync("For the other project only");
+                await page.Keyboard.PressAsync("Escape");
                 await page.Locator("#runs button").Filter(new() { HasText = id[..7] }).ClickAsync();
                 await page.Locator("#detail").WaitForAsync();
                 Assert.Equal("résumé repo", (await page.Locator("#title").InnerTextAsync()).Normalize());
-                if (Environment.GetEnvironmentVariable("REVIEWLOOP_SCREENSHOT") is { Length: > 0 } path)
-                    await page.ScreenshotAsync(new() { Path = path });
+                Assert.Contains("Targeted regression test", await page.Locator(".checkpoint").InnerTextAsync());
+                Assert.Equal("1", await page.Locator(".finding strong").InnerTextAsync());
+                foreach (var (mode, message) in new[] {
+                    ("message", "REVIEWER_OBSERVATION"), ("reassess", "ARCHITECT_OBSERVATION"), ("critic", "CRITIC_OBSERVATION") })
+                {
+                    await page.Locator("#control").ClickAsync();
+                    Assert.Empty(await page.Locator("#message").InputValueAsync());
+                    await page.Locator("#action").SelectOptionAsync(mode);
+                    Assert.Equal(mode == "message", await page.Locator("#recipients").IsVisibleAsync());
+                    await page.Locator("#message").FillAsync(message);
+                    if (mode == "message")
+                    {
+                        await page.Locator("input[value=Architect]").UncheckAsync();
+                        await page.Locator("#send").ClickAsync();
+                        Assert.Contains("recipient", await page.Locator("#error").InnerTextAsync());
+                        await page.Locator("input[value=Reviewer]").CheckAsync();
+                    }
+                    await page.Locator("#send").ClickAsync();
+                    await page.Locator("#dialog").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+                    await page.Locator("#panel").Filter(new() { HasText = message }).WaitForAsync();
+                }
+                await Capture("desktop");
+                await page.Locator("#guide").ClickAsync();
+                await page.Locator("#help").WaitForAsync();
+                await page.Keyboard.PressAsync("Escape");
+                await page.Locator(".trail .done button").Last.ClickAsync();
+                await page.Locator("details[open] pre").First.WaitForAsync();
+                Assert.True(await page.Locator("meter").CountAsync() >= 3);
+                await page.Locator("details[open] summary").ClickAsync();
+                await Capture("roles");
                 foreach (var section in new[] { "Goal", "Findings", "Roles", "Changes", "Tests", "Interventions", "Diagnostics" })
                 {
-                    await page.GetByRole(AriaRole.Button, new() { Name = section, Exact = true }).ClickAsync();
+                    await Tab(section);
                     if (section == "Changes") await page.GetByText("corrected").First.WaitForAsync();
                     if (section == "Interventions") await page.GetByText("REVIEWER_OBSERVATION").First.WaitForAsync();
                 }
-                await page.SetViewportSizeAsync(390, 844);
-                Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"));
-                await page.Locator("#control").ClickAsync();
-                await page.Locator("#action").SelectOptionAsync("pause");
+                await Tab("Overview");
+                foreach (int width in new[] { 1024, 768, 320, 390 })
+                {
+                    await page.SetViewportSizeAsync(width, 844);
+                    Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"));
+                }
+                await Capture("mobile");
+                await page.Locator("#pause").ClickAsync();
+                Assert.Equal("pause", await page.Locator("#action").InputValueAsync());
                 await page.Locator("#at").SelectOptionAsync("BeforeCommit");
                 await page.Locator("#message").FillAsync("Inspect the accepted patch");
+                await Capture("pause");
                 await page.Locator("#send").ClickAsync();
                 await page.Locator("#dialog").WaitForAsync(new() { State = WaitForSelectorState.Hidden });
                 Assert.Contains("published", await page.Locator("#notice").InnerTextAsync());
+                await page.Locator("#attention").Filter(new() { HasText = "Pause requested" }).WaitForAsync();
+                Assert.True(await page.Locator("#pause").IsDisabledAsync());
             }
             Assert.Empty(errors);
         }
@@ -195,6 +258,7 @@ public sealed class WslDashboardTests
             await page.GotoAsync(new Uri(launcher).AbsoluteUri);
             await page.Locator("#connection").Filter(new() { HasText = "Local" }).WaitForAsync(new() { Timeout = 15000 });
             Assert.Equal("0", await page.Locator("#count").InnerTextAsync());
+            Assert.Contains("reviewloop run --repo .", await page.Locator("#empty").InnerTextAsync());
             Assert.Equal(ticket.Origin, new Uri(page.Url).GetLeftPart(UriPartial.Authority));
         }
         finally

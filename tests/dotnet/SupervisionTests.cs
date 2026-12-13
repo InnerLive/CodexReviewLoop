@@ -30,11 +30,14 @@ public class SupervisionTests
             var selected = active.Single(r => Profiles.MatchesRepository(f.Repo, r.Text("repo")))!;
             Assert.True(selected.Flag("processAlive"));
             id = selected.Text("id");
-            await f.Cli(0, "message", id, "Reviewer", "REVIEWER_OBSERVATION");
-            await f.Cli(0, "reassess", id, "ARCHITECT_OBSERVATION");
-            await f.Cli(0, "critic", id, "CRITIC_OBSERVATION");
             if (browser) await BrowserTests.Intervene(Exe, f.Home, id, false);
-            else await f.Cli(0, "pause", id, "BeforeCommit", "Inspect the accepted patch");
+            else
+            {
+                await f.Cli(0, "message", id, "Reviewer", "REVIEWER_OBSERVATION");
+                await f.Cli(0, "reassess", id, "ARCHITECT_OBSERVATION");
+                await f.Cli(0, "critic", id, "CRITIC_OBSERVATION");
+                await f.Cli(0, "pause", id, "BeforeCommit", "Inspect the accepted patch");
+            }
             var live = JsonNode.Parse(await f.Cli(0, "status", id))!;
             Assert.Equal("held", live["Observed"].Text("RepositoryLease"));
             Assert.Equal(4, live.Array("Requests").Count);
