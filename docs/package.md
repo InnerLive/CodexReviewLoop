@@ -11,22 +11,15 @@ dotnet publish app/ReviewLoop.csproj -c Release -r win-x64 --self-contained true
 
 Keep all files in the output directory together. Run `reviewloop.exe` there
 on Windows or `./reviewloop` on Unix. Examples below assume this directory is on
-PATH. Runtime identifiers in the [build matrix](../.github/workflows/reviewloop.yml)
-include win, osx, linux and linux-musl variants. See the [verification record](parity/README.md)
+PATH. Runtime identifiers in the [build matrix](https://github.com/InnerLive/CodexReviewLoop/blob/codex/reviewloop-dotnet/.github/workflows/reviewloop.yml)
+include win, osx, linux and linux-musl variants. See the [verification record](https://github.com/InnerLive/CodexReviewLoop/blob/codex/reviewloop-dotnet/docs/parity/README.md)
 before relying on a particular target.
 
-Publishing `linux-musl-arm64` also needs Docker with Linux ARM64 support.
-The [build](../build/AlpineArm64.Dockerfile) compiles the pinned Microsoft
-PowerShell native library against musl and packages its license alongside it.
-The target machine does not need Docker. On Linux the dashboard reads
-process start ticks and boot ID from the usual procfs mount.
-
-The executable hosts a single instance of the review module per run in the
-PowerShell SDK. C# handles Git execution, automatic base selection, native
-review classification, cycle decisions, pause selection, TOML conversion,
-process discovery, supervision and the web server. The module owns role
-orchestration, Codex transport, Git transactions, recovery and atomic JSON
-checkpoints. The browser has no direct model or repository write interface.
+The same publish command works for all eight targets. C# owns role orchestration,
+Codex transport, Git transactions, recovery and atomic JSON checkpoints. The
+dashboard is embedded in the executable. It uses the same mailbox and resume
+checks as the CLI. Linux process identity uses the start ticks and boot ID
+from procfs. Alpine package checks run in an offline container after publish.
 
 Git and the locally authenticated Codex CLI must be available. Project gates
 and external launchers keep their own dependencies. A native Codex executable
@@ -44,7 +37,7 @@ unattended full access. No credentials are needed by the dashboard.
 
 Finish previous runs using their original tool. The new executable reads only
 TOML profiles and uses a separate `reviewloop-vNext` subdirectory under LogRoot.
-It does not convert checkpoints, findings or old pending requests. Keep the
+It does not resume PowerShell checkpoints or consume their mailboxes. Keep the
 original installation until its runs have finished.
 
 ```text
@@ -54,7 +47,7 @@ reviewloop run --repo /project --config /private/project.toml --task-context "Pr
 ```
 
 The two migration commands illustrate alternative source locations. Import
-reads PowerShell data, validates supported keys, round-trips the values through
+parses literal PSD1 data without executing code, validates supported keys, round-trips the values through
 TOML and validates the resulting configuration before creating a new file.
 An existing destination is never replaced. A relative legacy LogRoot is based
 on the old installation. Supply `--from-root` for files kept elsewhere.

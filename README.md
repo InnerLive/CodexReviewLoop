@@ -8,13 +8,13 @@ the process until the required reviews are clean. A Critic helps the roles
 improve their working practices; longer runs can also turn lessons learned
 into useful project guidance.
 
-## Try the .NET package
+## Run the .NET package
 
 Keep the published directory together. Put it on your PATH or invoke the
 executable by absolute path. You need Git, the installed and signed-in Codex
 CLI, and the tools your project's checks use. The package includes its .NET
-runtime and PowerShell engine. A PowerShell script launcher or project gate
-can still require an external `pwsh`.
+runtime. The application and test suite run without PowerShell. A project gate
+or a Codex launcher written in PowerShell keeps its own interpreter requirement.
 
 ```text
 reviewloop --help
@@ -67,7 +67,7 @@ You can also give Codex a small set of general working agreements: preserve
 your goals, keep solutions as small as they can reasonably be, and avoid
 unnecessary work. Install them with:
 
-```powershell
+```text
 reviewloop install-agreements
 ```
 
@@ -81,8 +81,8 @@ The installer preserves your other instructions. Read the
 - [Running, resuming, and troubleshooting](docs/operations.md)
 - [How Codex discovers skills](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
-For the PowerShell source harness, use `pwsh -File ./codex-review-loop.ps1 -Help`.
-The harness exercises the same module as the packaged application.
+For development, install the .NET 10 SDK and run `dotnet test tests/dotnet -c Release`.
+The [package guide](docs/package.md) describes self-contained builds.
 
 ## License
 

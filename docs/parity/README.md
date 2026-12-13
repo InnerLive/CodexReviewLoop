@@ -1,84 +1,82 @@
-# Behavioral reference
+# ReviewLoop verification record
 
-The sole baseline is [5246aaa](https://github.com/InnerLive/CodexReviewLoop/tree/5246aaa992f3db78a675b9a32a482f31d80bd7f1). A new run format and CLI spelling are intentional changes. Existing runs finish with the original tool. Profiles require an explicit one-time import. Unexplained behavior is preserved. Any correction needs evidence and a regression test.
+## Reference and scope
 
-## Reading the inventory
+[5246aaa](https://github.com/InnerLive/CodexReviewLoop/tree/5246aaa992f3db78a675b9a32a482f31d80bd7f1)
+is the committed PowerShell reference. The earlier Windows run of its full
+suite passed 446 cases plus six working-agreement installer cases.
+[0935e1a](https://github.com/InnerLive/CodexReviewLoop/tree/0935e1a14f7e9962d14427fc288f588fbd9e4b1f)
+adds the packaged CLI, browser, protected user pauses and TOML profiles.
+Its embedded runtime is retired. Uncommitted changes in other checkouts are
+outside both baselines.
 
-- [Review, work orders and role contracts](roles.md)
-- [Process, repository safety and recovery](recovery.md)
-- [Configuration, supervision and operator actions](operator.md)
+The original inventories for [roles](roles.md), [recovery](recovery.md)
+and [operator actions](operator.md) describe the pinned implementation.
+File and function references there are historical. The current entry points
+are in the [package guide](../package.md).
 
-## Verification record
+## From an original case to its executable check
 
-The reference and candidate use separate repositories, profiles and fake
-processes. The baseline was checked out without local edits. On Windows x64
-it passed all 446 partitioned cases and six working-agreement installer tests.
-The branch uses the same module for the source tests and the .NET host.
-Module tests alone do not prove packaged behavior.
+The [test directory](../../tests/dotnet) contains one row per reference
+declaration across the seven `.map` files. Look up the letter and original
+line number, then search for the C# method in the second column. For example,
+`R4559` maps to `ManualCommitRequalifiesWithCurrentGatesExactlyOnce`.
+Multiple assertions can share one fixture or a data-driven theory. The map
+checks case identity and target existence. It cannot prove behavioral
+equivalence on its own.
 
-| Rules | Implementation owners | Additional executable evidence |
-| --- | --- | --- |
-| R01–R32, X02–X03 | `src/ReviewCycle.cs`, Loop, State, Roles, prompts and schemas | `tests/dotnet/Contracts.cs` and `tests/Compare-Engines.ps1` check decisions, native calls, tests, trees and commit history |
-| G01–G28, X01, X04 | Common, Cli, Console, Loop and State | `tests/Test-RepositoryBoundaries.ps1` checks literal Git names, untracked data, configuration and casing. `tests/Test-Package.ps1` checks probe descendants and invalid recovery arguments. Full reliability tests cover the recovery transactions. |
-| O01–O17, X05–X06 | Operator, OperatorStatus, Runs, Engine, Dashboard and www | `tests/Test-Supervision.ps1` exercises the executable with a verified dirty candidate, explicit consent, wrong and repeated releases, late evidence, gate and commit. Add `-Browser` for two simultaneous runs, session replay, invalid origin, mobile layout and agent observation. |
-| O18–O33 | Program, Profiles, Common, Console, installers and skills | `tests/Test-Package.ps1` covers profile binding, one-time conversion, wrong boolean types, CLI guards, installation and completion. Source suites cover profile policies, output selection and installers. |
+| Prefix | Source at 5246aaa | Cases |
+| --- | --- | ---: |
+| M | [Main](https://github.com/InnerLive/CodexReviewLoop/blob/5246aaa/tests/CodexReviewLoop.Tests.ps1) | 180 |
+| A | [Architecture](https://github.com/InnerLive/CodexReviewLoop/blob/5246aaa/tests/ArchitectureWork.Tests.ps1) | 28 |
+| O | [Operator](https://github.com/InnerLive/CodexReviewLoop/blob/5246aaa/tests/Operator.Tests.ps1) | 89 |
+| R | [Reliability](https://github.com/InnerLive/CodexReviewLoop/blob/5246aaa/tests/Reliability.Tests.ps1) | 149 |
+| I | [Installer](https://github.com/InnerLive/CodexReviewLoop/blob/5246aaa/tests/WorkingAgreementsInstaller.Tests.ps1) | 6 |
 
-Use the test references in the individual inventories for the underlying
-contracts and edge cases. A source comparison or covered rule group does
-not imply every combination has run on every platform.
+The version cut changes what some cases assert. Module loading and exports
+are tested through the installed binary and public CLI. Missing repository
+selection is a startup error (exit 2). The CLI accepts TOML, with an explicit
+data-only conversion for PSD1. Old active checkpoints are never reconstructed
+or used to authorize cleanup. This replaces legacy recovery expectations
+M1412, M1506, M1522, M1591, M3180, A444, R4774 and R4807. Compatible finding
+history can be read independently. The operator must finish existing runs
+with the installation that created them.
 
-### Reproduce
+## Evidence and reproduction
 
-From a clean checkout, build the [package](../package.md). Use a separate
-clean clone at the pinned revision as REFERENCE and an absolute package
-executable as EXE. The source suites use PowerShell 7 and Pester 3.4.0.
-Fake CLI launchers use PowerShell even where a native CLI would not.
+During the port the [historical comparator](https://github.com/InnerLive/CodexReviewLoop/blob/0935e1a/tests/Compare-Engines.ps1)
+ran against a clean clone of 5246aaa and a published Windows executable.
+It checked ambiguous classification, unusable review and retry, clean passes,
+repair and a retained candidate across eight invocations per engine.
+Deliberate changes to CLI results, role order, checks, status, trees and
+commits had to fail comparison. [WorkflowTests](../../tests/dotnet/WorkflowTests.cs)
+replays those scenarios against fixed expectations using the native
+[FakeCodex](../../tests/FakeCodex). This requires no historical checkout.
+Independent checks covered Git and recovery, role prompts and process
+boundaries, configuration, installation and operator behavior. Regression
+tests cover a corrupted prepared review, manual HEAD advancement, staged
+and unstaged changes, stale context, and recovery after a failed gate.
 
-```text
-dotnet test tests/dotnet -c Release
-pwsh -NoProfile -File tests/Invoke-TestSuites.ps1 -Mode Full
-pwsh -NoProfile -Command "Invoke-Pester -Script tests/WorkingAgreementsInstaller.Tests.ps1 -EnableExit"
-pwsh -NoProfile -File tests/Test-RepositoryBoundaries.ps1
-pwsh -NoProfile -File tests/Test-Package.ps1 -PackagePath PACKAGE
-pwsh -NoProfile -File tests/Compare-Engines.ps1 -ReferenceRoot REFERENCE -Executable EXE
-pwsh -NoProfile -File tests/Test-Supervision.ps1 -Executable EXE -Browser
-```
+Run `dotnet test tests/dotnet -c Release` with .NET 10 and Git. The tests
+create temporary repositories. To check a distribution, set
+`REVIEWLOOP_TEST_PACKAGE` and optionally `REVIEWLOOP_TEST_FAKE` to absolute
+executable paths. The package check inspects the full directory for scripts
+and embedded PowerShell libraries. CI runs all ordinary tests on Windows,
+macOS and Linux x64 and ARM64. Both Alpine targets run package, workflow
+and supervision tests offline. Check [the workflow](../../.github/workflows/reviewloop.yml)
+and [PR checks](https://github.com/InnerLive/CodexReviewLoop/pull/5/checks)
+for the result at a specific commit.
 
-The browser check additionally needs Node, Playwright and Edge on Windows
-or Playwright Chromium on macOS and Linux. The comparator checks automatic
-parent selection with an ambiguous review, clean completion, ordinary repair,
-failed/resumed and retained-candidate scenarios
-with deliberate negative controls. Run tests on immutable sources. Changing
-files while a fixture is paused invalidates its execution fingerprint.
-
-For a Windows browser and a WSL server, run
-`node tests/wsl-dashboard.cjs app/out/linux-x64/reviewloop Ubuntu` on Windows
-with the actual Linux executable and distribution name. This checks the
-private launcher, authentication and empty dashboard across the OS boundary.
-
-The optional `pwsh -NoProfile -File tests/Test-LiveTransport.ps1 -Live`
-uses the local authenticated Codex CLI and consumes model quota. It checks
-a native review and a structured exec/resume pair against synthetic text
-in a temporary repository. CI never invokes it.
-
-### Review status
-
-Three independent source reviews revisited operator authority, workflow and
-configuration against the baseline. Corrections include rejecting a string
-commit policy, preserving literal Git paths, detecting untracked files hidden
-by user preferences, guarding fresh starts during user pauses, validating
-requalification before profile creation and redacting quoted secrets.
-
-The [build matrix](../../.github/workflows/reviewloop.yml) runs package and
-supervision fixtures on Windows, macOS, Linux and Alpine for x64 and ARM64.
-It exercises a separate browser session after a dashboard restart on
-Windows x64, Linux x64 and macOS ARM64. See the PR checks for results.
-The targets follow the
-[Codex launcher targets](https://github.com/openai/codex/blob/main/codex-cli/bin/codex.js#L15-L58).
-Android environments remain unverified. The live transport check does not
-assess model quality. No production loop, release or merge is part of these tests.
-
-Follow the source and test references at the pinned revision. These describe expected outcomes, not successful test executions. The four original suites declare 180 main, 149 reliability, 28 architecture and 89 operator cases. Six additional cases cover the working agreements installer.
+- Set `REVIEWLOOP_BROWSER=1` for Playwright. Windows uses Edge by default.
+  Other platforms use Chromium. The supervision test exercises two workers,
+  dashboard restart, mobile layout, agent visibility and release protection.
+- On Windows, set `REVIEWLOOP_WSL_DISTRO` to the distribution name and
+  `REVIEWLOOP_WSL_EXECUTABLE` to the Windows path of a Linux publish.
+  The Windows browser authenticates against a Linux dashboard in WSL.
+- The opt-in `TransportLive` test uses three authenticated local CLI calls
+  in a synthetic repository. It requires `CODEX_REVIEW_LOOP_LIVE=1` outside
+  CI. No production loop, automatic release or merge is part of verification.
+  Model quality and Android environments remain unverified.
 
 ## Cross-cutting acceptance
 
