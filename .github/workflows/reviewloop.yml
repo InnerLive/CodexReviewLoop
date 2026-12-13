@@ -13,7 +13,7 @@ jobs:
   package:
     name: ${{ matrix.rid }} / ${{ matrix.check }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -33,49 +33,28 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 10.0.x
-      - name: Publish self-contained directory
-        shell: pwsh
-        run: dotnet publish app/ReviewLoop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o "$env:RUNNER_TEMP/package"
-      - name: Check path handling and live configuration
-        if: matrix.check == 'native'
-        shell: pwsh
-        run: ./tests/Test-RepositoryBoundaries.ps1
-      - name: Check cycle decisions and redaction
-        if: matrix.rid == 'linux-x64'
-        run: dotnet test tests/dotnet -c Release
-      - name: Test migration, process cleanup and clean review with FakeCodex
-        if: matrix.check == 'native'
-        shell: pwsh
-        run: ./tests/Test-Package.ps1 -PackagePath "$env:RUNNER_TEMP/package"
-      - name: Exercise intervention, protected pause and resume
-        if: matrix.check == 'native'
-        shell: pwsh
+      - name: Publish application and standalone fake CLI
+        shell: bash
         run: |
-          $name = if ($IsWindows) { 'reviewloop.exe' } else { 'reviewloop' }
-          ./tests/Test-Supervision.ps1 -Executable "$env:RUNNER_TEMP/package/$name"
-      - name: Test full package and intervention lifecycle on Alpine
+          dotnet publish app/ReviewLoop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o "$RUNNER_TEMP/package"
+          dotnet publish tests/FakeCodex -c Release -r ${{ matrix.rid }} --self-contained true -o "$RUNNER_TEMP/fake"
+      - name: Run C# regression and package checks
+        if: matrix.check == 'native'
+        shell: bash
+        env:
+          REVIEWLOOP_TEST_PACKAGE: ${{ runner.temp }}/package/reviewloop${{ runner.os == 'Windows' && '.exe' || '' }}
+          REVIEWLOOP_TEST_FAKE: ${{ runner.temp }}/fake/FakeCodex${{ runner.os == 'Windows' && '.exe' || '' }}
+          REVIEWLOOP_BROWSER: ${{ (matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64' || matrix.rid == 'win-x64') && '1' || '0' }}
+        run: dotnet test tests/dotnet -c Release
+      - name: Test native musl package offline in Alpine
         if: matrix.check == 'alpine'
         shell: bash
         run: |
-          image=mcr.microsoft.com/dotnet/sdk:10.0-alpine
-          if [ "$(uname -m)" = aarch64 ]; then
-            image=reviewloop-alpine-tests
-            docker build --platform linux/arm64 -f build/AlpineArm64.Dockerfile --target tests -t "$image" build
-          fi
-          docker run --rm --network none --volume "$RUNNER_TEMP/package:/package:ro" \
-            --volume "$PWD/tests:/project/tests:ro" --volume "$PWD/prompts:/project/prompts:ro" \
-            "$image" sh -ec '
-            pwsh -NoProfile -File /project/tests/Test-Package.ps1 -PackagePath /package
-            pwsh -NoProfile -File /project/tests/Test-Supervision.ps1 -Executable /package/reviewloop'
-      - name: Test two concurrent runs and browser release after restart
-        if: matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64' || matrix.rid == 'win-x64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          $prefix = Join-Path $env:RUNNER_TEMP 'browser'
-          npm install --prefix $prefix --ignore-scripts --no-save --no-audit --no-fund playwright@1.66.0
-          $env:NODE_PATH = Join-Path $prefix 'node_modules'
-          if (!$IsWindows) { node "$env:NODE_PATH/playwright/cli.js" install chromium }
-          $name = if ($IsWindows) { 'reviewloop.exe' } else { 'reviewloop' }
-          ./tests/Test-Supervision.ps1 -Executable "$env:RUNNER_TEMP/package/$name" -Browser
+          dotnet build tests/dotnet -c Release
+          docker pull mcr.microsoft.com/dotnet/sdk:10.0-alpine
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/package:/package:ro" -v "$RUNNER_TEMP/fake:/fake:ro" \
+            -v "$PWD/tests/dotnet/bin/Release/net10.0:/tests:ro" \
+            -e REVIEWLOOP_TEST_PACKAGE=/package/reviewloop -e REVIEWLOOP_TEST_FAKE=/fake/FakeCodex \
+            mcr.microsoft.com/dotnet/sdk:10.0-alpine dotnet vstest /tests/ReviewLoop.Tests.dll \
+            '--TestCaseFilter:FullyQualifiedName~PackageTests|FullyQualifiedName~WorkflowTests|FullyQualifiedName~SupervisionTests'
