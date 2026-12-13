@@ -24,7 +24,7 @@ public sealed class ProfilesTests : IDisposable
         return Profiles.Root(path);
     }
 
-    public void Dispose() => root.Delete(true);
+    public void Dispose() => Fixture.DeleteTemporaryRoot(root);
 
     [Fact]
     public void PackageHasNoRepositorySpecificProfiles()

@@ -79,9 +79,7 @@ public sealed class TransportLive
         }
         finally
         {
-            root.Refresh();
-            Assert.Null(root.LinkTarget);
-            root.Delete(true);
+            Fixture.DeleteTemporaryRoot(root);
         }
     }
 }

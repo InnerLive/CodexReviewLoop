@@ -40,12 +40,7 @@ public abstract class RepositoryFixture : IDisposable
 
     public void Dispose()
     {
-        if (!root.Exists || !root.Name.StartsWith("reviewloop-git-", StringComparison.Ordinal) ||
-            root.Parent!.FullName != Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())))
-            throw new InvalidOperationException("Unexpected test root.");
-        if (OperatingSystem.IsWindows())
-            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
-        root.Delete(true);
+        Fixture.DeleteTemporaryRoot(root);
         GC.SuppressFinalize(this);
     }
 }

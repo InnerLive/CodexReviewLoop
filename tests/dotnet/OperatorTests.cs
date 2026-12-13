@@ -59,7 +59,7 @@ public sealed class OperatorTests : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("REVIEWLOOP_HOME", oldHome);
-        root.Delete(true);
+        Fixture.DeleteTemporaryRoot(root);
     }
 
     string Send(Intervention command, bool user = true) => Operator.Publish(Current, command, user, false);

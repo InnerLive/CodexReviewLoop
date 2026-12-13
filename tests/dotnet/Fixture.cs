@@ -148,10 +148,23 @@ internal sealed class Fixture : IDisposable
             await Task.Delay(100, timer.Token);
         }
     }
-    public void Dispose()
+    public void Dispose() => DeleteTemporaryRoot(root);
+
+    internal static void DeleteTemporaryRoot(DirectoryInfo root)
     {
+        root.Refresh();
+        if (!root.Exists || root.LinkTarget != null || !root.Name.StartsWith("reviewloop-", StringComparison.Ordinal) ||
+            root.Parent!.FullName != Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())))
+            throw new InvalidOperationException("Unexpected test root.");
+        // Git objects can be read-only. Never visit linked files or directories
+        // while clearing attributes, even in a repository created by a test.
         if (OperatingSystem.IsWindows())
-            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories))
+            foreach (var file in root.EnumerateFiles("*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = false
+            }))
                 if (file.IsReadOnly) file.IsReadOnly = false;
         root.Delete(true);
     }

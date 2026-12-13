@@ -15,12 +15,7 @@ public sealed class InstallationTests : IDisposable
     static string Package => AppContext.BaseDirectory;
     static string Rules => File.ReadAllText(Path.Combine(Package, "docs", "smallest-complete-work.md"));
 
-    public void Dispose()
-    {
-        if (OperatingSystem.IsWindows())
-            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
-        root.Delete(true);
-    }
+    public void Dispose() => Fixture.DeleteTemporaryRoot(root);
 
     [Fact]
     public void BundledRulesAreOneEnglishBlock()

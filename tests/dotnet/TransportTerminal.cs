@@ -92,6 +92,6 @@ public sealed class TransportTerminal : IDisposable
     public void Dispose()
     {
         output.Dispose();
-        root.Delete(true);
+        Fixture.DeleteTemporaryRoot(root);
     }
 }

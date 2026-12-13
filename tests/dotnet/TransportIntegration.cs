@@ -431,6 +431,6 @@ public sealed class TransportIntegration : IDisposable
     public void Dispose()
     {
         foreach (var (key, value) in original) Environment.SetEnvironmentVariable(key, value);
-        root.Delete(true);
+        Fixture.DeleteTemporaryRoot(root);
     }
 }
