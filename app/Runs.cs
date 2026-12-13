@@ -8,7 +8,7 @@ namespace ReviewLoop;
 
 // Registration is only a discovery hint. All decisions use the checkpoint
 // under the repository lease. The browser never supplies a filesystem path.
-internal record Registration(string Path, string[] Arguments, int Pid, long Started);
+internal record Registration(string Path, string[] Arguments, int Pid, long Started, string? BootId = null);
 internal record Run(string Id, string Root, string Repo, string Branch, string Status, string Stage,
     int Cycle, int Clean, string? PauseId, bool ProcessAlive, string Updated);
 
@@ -39,6 +39,19 @@ internal static class Runs
         return entry;
     }
 
+    internal static (long Started, string? BootId) Identity(Process process)
+    {
+        if (!OperatingSystem.IsLinux()) return (process.StartTime.ToUniversalTime().Ticks, null);
+        // Linux reports start ticks since boot. Converting them to wall time in
+        // two different processes can disagree after a clock adjustment.
+        var stat = File.ReadAllText($"/proc/{process.Id}/stat");
+        // The second field (comm) may itself contain spaces and parentheses.
+        var fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length < 20 || !long.TryParse(fields[19], out var ticks))
+            throw new InvalidDataException("Missing Linux process start time.");
+        return (ticks, File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim());
+    }
+
     internal static Run Get(string id)
     {
         var entry = Load(id);
@@ -50,9 +63,10 @@ internal static class Runs
         try
         {
             using var process = Process.GetProcessById(entry.Pid);
-            live = !process.HasExited && process.StartTime.ToUniversalTime().Ticks == entry.Started;
+            live = !process.HasExited && Identity(process) == (entry.Started, entry.BootId);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or FileNotFoundException or DirectoryNotFoundException) { }
         var status = state["Status"]!.ToString();
         return new(id, root, state["RepoPath"]!.ToString(), state["Branch"]!.ToString(),
             status, state["Stage"]!.ToString(), (int)state["ReviewCycle"]!, (int)state["CleanPasses"]!,
@@ -125,7 +139,8 @@ public sealed class RunSession : IDisposable
     public void Register(string path)
     {
         using var process = Process.GetCurrentProcess();
-        var entry = new Registration(path, Arguments, process.Id, process.StartTime.ToUniversalTime().Ticks);
+        var (started, bootId) = Runs.Identity(process);
+        var entry = new Registration(path, Arguments, process.Id, started, bootId);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(Runs.Index);
         else Directory.CreateDirectory(Runs.Index, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var target = Path.Combine(Runs.Index, Runs.Id(path) + ".json");

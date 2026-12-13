@@ -175,6 +175,7 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
     $supervised = if ($Browser) { @($run | Where-Object { $_ -ne '--json' }) } else { $run }
     $output = Invoke-FixtureCommand $supervised -Expected 5 -AtTest {
         $started.Run = Get-FixtureRun
+        if (!$started.Run.processAlive) { throw 'Another process failed to recognize the running worker.' }
         $id = $started.Run.id
         Invoke-FixtureCommand @('message',$id,'Reviewer','REVIEWER_OBSERVATION') | Out-Null
         Invoke-FixtureCommand @('reassess',$id,'ARCHITECT_OBSERVATION') | Out-Null
@@ -203,7 +204,7 @@ while (-not [IO.File]::Exists((Join-Path $PSScriptRoot 'continue'))) {
     $snapshot = Invoke-FixtureCommand @('status',$id) | ConvertFrom-Json
     if ((!$Browser -and ($halt.Status -ne 'paused' -or $halt.RunRoot -ne $started.Run.root)) -or
         $snapshot.Saved.Status -ne 'paused' -or $snapshot.Saved.Pause.UserPauseId -ne $pauseId -or
-        $paused.id -cne $id -or -not $pauseId -or $paused.status -ne 'paused' -or $paused.stage -ne 'verified' -or
+        $paused.id -cne $id -or $paused.processAlive -or -not $pauseId -or $paused.status -ne 'paused' -or $paused.stage -ne 'verified' -or
         $snapshot.Saved.Pause.At -ne 'BeforeCommit' -or $snapshot.Observed.RepositoryLease -ne 'free' -or
         (Invoke-FixtureGit rev-parse HEAD) -ne $before -or (Invoke-FixtureGit diff --name-only) -ne 'README.txt' -or
         (Test-Path -LiteralPath (Join-Path $fixture 'gates.txt'))) {

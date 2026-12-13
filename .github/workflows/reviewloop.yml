@@ -57,9 +57,16 @@ jobs:
         if: matrix.check == 'alpine'
         shell: bash
         run: |
+          image=mcr.microsoft.com/dotnet/sdk:10.0-alpine
+          # The ARM64 SDK image omits pwsh. Provision only the test driver,
+          # then run both architectures offline with read-only inputs.
+          mkdir "$RUNNER_TEMP/tools"
+          docker run --rm --volume "$RUNNER_TEMP/tools:/tools" "$image" sh -ec '
+            command -v pwsh || dotnet tool install PowerShell --version 7.6.11 --tool-path /tools'
           docker run --rm --network none --volume "$RUNNER_TEMP/package:/package:ro" \
             --volume "$PWD/tests:/project/tests:ro" --volume "$PWD/prompts:/project/prompts:ro" \
-            mcr.microsoft.com/dotnet/sdk:10.0-alpine sh -ec '
+            --volume "$RUNNER_TEMP/tools:/tools:ro" "$image" sh -ec '
+            export PATH="/tools:$PATH"
             pwsh -NoProfile -File /project/tests/Test-Package.ps1 -PackagePath /package
             pwsh -NoProfile -File /project/tests/Test-Supervision.ps1 -Executable /package/reviewloop'
       - name: Test two concurrent runs and browser release after restart
