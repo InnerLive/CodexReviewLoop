@@ -36,5 +36,7 @@ Thumbs.db
 app/bin/
 app/obj/
 app/out/
+tests/dotnet/bin/
+tests/dotnet/obj/
 .codex-review-loop.toml
 .codex/review-loop.toml

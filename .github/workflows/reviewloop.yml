@@ -1,0 +1,61 @@
+name: Review Loop package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.rid }} / ${{ matrix.check }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, runner: windows-2025, check: native }
+          - { rid: win-arm64, runner: windows-11-arm, check: native }
+          - { rid: osx-x64, runner: macos-15-intel, check: native }
+          - { rid: osx-arm64, runner: macos-15, check: native }
+          - { rid: linux-x64, runner: ubuntu-24.04, check: native }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, check: native }
+          - { rid: linux-musl-x64, runner: ubuntu-24.04, check: alpine-help }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, check: alpine-help }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish self-contained directory
+        shell: pwsh
+        run: dotnet publish app/ReviewLoop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o "$env:RUNNER_TEMP/package"
+      - name: Check path handling and live configuration
+        if: matrix.check == 'native'
+        shell: pwsh
+        run: ./tests/Test-RepositoryBoundaries.ps1
+      - name: Check cycle decisions and redaction
+        if: matrix.rid == 'linux-x64'
+        run: dotnet test tests/dotnet -c Release
+      - name: Test migration, process cleanup and clean review with FakeCodex
+        if: matrix.check == 'native'
+        shell: pwsh
+        run: ./tests/Test-Package.ps1 -PackagePath "$env:RUNNER_TEMP/package"
+      - name: Exercise intervention, protected pause and resume
+        if: matrix.check == 'native'
+        shell: pwsh
+        run: |
+          $name = if ($IsWindows) { 'reviewloop.exe' } else { 'reviewloop' }
+          ./tests/Test-Supervision.ps1 -Executable "$env:RUNNER_TEMP/package/$name"
+      - name: Launch only the published help command on Alpine
+        if: matrix.check == 'alpine-help'
+        shell: bash
+        run: |
+          docker run --rm --network none --volume "$RUNNER_TEMP/package:/package:ro" \
+            mcr.microsoft.com/dotnet/runtime-deps:10.0-alpine-extra /package/reviewloop --help

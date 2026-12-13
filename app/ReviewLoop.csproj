@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/ReviewCycle.cs" />
+    <InternalsVisibleTo Include="ReviewLoop.Tests" />
     <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.11" />
     <PackageReference Include="Tomlyn" Version="2.11.2" />
     <EmbeddedResource Include="www/*" />
