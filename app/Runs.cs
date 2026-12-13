@@ -136,9 +136,9 @@ internal static class Runs
     {
         var current = Get(id);
         if (current.ProcessAlive || current.Status is not ("paused" or "limit_reached"))
-            throw new InvalidOperationException("The selected process has not exited at a safe halt.");
+            throw new InvalidOperationException("The selected process has not exited at a safe halt.") { Data = { ["code"] = "unsafeResume" } };
         if (!string.Equals(current.PauseId ?? "", pause ?? "", StringComparison.Ordinal))
-            throw new InvalidOperationException("The release does not match the current pause.");
+            throw new InvalidOperationException("The release does not match the current pause.") { Data = { ["code"] = "stalePause" } };
         return Load(id).Arguments;
     }
 }

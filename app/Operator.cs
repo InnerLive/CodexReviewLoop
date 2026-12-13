@@ -97,11 +97,11 @@ internal sealed class Operator(JsonObject state)
         {
             var old = Runs.Read(file).AsObject();
             old.Remove("Target");
-            if (!JsonNode.DeepEquals(old, request)) throw new InvalidOperationException("Request ID already has different content.");
+            if (!JsonNode.DeepEquals(old, request)) throw new InvalidOperationException("Request ID already has different content.") { Data = { ["code"] = "requestConflict" } };
             return id;
         }
         if (current.Text("Status") == "completed" || command.Action == "message" && current["Operator"]?["Boundary"].Text("Kind") == "completion")
-            throw new InvalidOperationException("Completion is sealed.");
+            throw new InvalidOperationException("Completion is sealed.") { Data = { ["code"] = "sealed" } };
         if (command.Action == "pause")
             request["Target"] = Node(new
             {

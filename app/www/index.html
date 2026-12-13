@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ReviewLoop · Runs</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/language.js"></script>
   <script defer src="/views.js"></script>
   <script defer src="/app.js"></script>
 </head>
-<body>
+<body hidden>
 <aside>
   <header>
     <div class="brand">
@@ -18,6 +19,10 @@
     </div>
     <button id="guide">Guide</button>
   </header>
+  <select id="language" disabled aria-label="Language">
+    <option value="auto">Automatic</option>
+  </select>
+  <div id="language-error" role="alert"></div>
   <div class="rail-title">Runs <span id="count">0</span></div>
   <input id="filter" type="search" aria-label="Filter runs" placeholder="Find project, branch or ID" hidden>
   <nav id="runs" aria-label="Local reviews"></nav>
@@ -70,7 +75,7 @@
 </dialog>
 
 <dialog id="dialog" aria-labelledby="command-title">
-  <form id="command">
+  <form id="command" novalidate>
     <div class="line"><h2 id="command-title">Intervene</h2><button type="button" class="close" aria-label="Close">×</button></div>
     <p id="destination"></p>
     <label>Action<select id="action">

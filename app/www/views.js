@@ -55,12 +55,16 @@ function jump(section,text){
 const label=run=>run.repo.split(/[\\/]/).pop()||run.repo;
 const time=iso=>new Date(iso).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const plain=value=>value?.replaceAll('_',' ')||'';
-function badge(run){
+function statusLabel(run){
   let [text,tone]={
     running:run.processAlive?['Running','live']:['Activity unconfirmed','wait'],
     paused:[run.processAlive?'Stopping':'Paused','wait'],
     limit_reached:['Round limit','wait'],failed:['Failed','bad'],completed:['Completed','live']
   }[run.status]||[plain(run.status),''];
+  return [t(text),tone];
+}
+function badge(run){
+  const [text,tone]=statusLabel(run);
   return el('span',text,'tag '+tone);
 }
 function row(title,body,cls='box'){
@@ -81,33 +85,37 @@ function details(title,value,summary){
   panel.append(item);
 }
 function decision(call){
-  if(!call.Success) return call.FailureReason||'Call failed';
+  if(!call.Success) return call.FailureReason||t('Call failed');
   const result=call.StructuredResult;
-  if(!result) return call.FinalMessage||'Completed';
+  if(!result) return call.FinalMessage||t('Completed');
   if(call.Role==='Critic') return [result.reviewerFeedback,result.architectFeedback,result.fixerFeedback].filter(Boolean).join(' ');
-  if(call.Role==='ReviewClassifier') return result.hasFindings?'Review contains findings.':'No findings identified.';
-  return result.summary||result.goal?.statement||'Completed';
+  if(call.Role==='ReviewClassifier') return result.hasFindings?t('Review contains findings.'):t('No findings identified.');
+  return result.summary||result.goal?.statement||t('Completed');
 }
-const phase=c=>phases[c.Phase]||c.Role;
-const roleName=c=>['Reviewer','Fixer','Critic'].includes(c.Role)?c.Role:c.Role+' · '+phase(c);
-const roleTitle=c=>roleName(c)+(c.ReviewCycle?' · Round '+c.ReviewCycle:'');
+const phase=c=>t(phases[c.Phase]||c.Role);
+const roleName=c=>['Reviewer','Fixer','Critic'].includes(c.Role)?t(c.Role):t(c.Role)+' · '+phase(c);
+const roleTitle=c=>roleName(c)+(c.ReviewCycle?' · '+t('Round {0}',c.ReviewCycle.toLocaleString()):'');
 const roleDuration=c=>Math.max(0,Date.parse(c.FinishedAt)-Date.parse(c.StartedAt))||0;
 function duration(ms){
-  return ms<1000?ms+'ms':ms<60000?Math.floor(ms/1000)+'s':Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s';
+  const unit=(amount,unit)=>amount.toLocaleString(undefined,{style:'unit',unit,unitDisplay:'narrow'});
+  if(ms<1000) return unit(ms,'millisecond');
+  const seconds=unit(Math.floor(ms/1000%60),'second');
+  return ms<60000?seconds:unit(Math.floor(ms/60000),'minute')+' '+seconds;
 }
+const checkName=name=>name==='Targeted regression test'?t('Targeted regression test'):name;
 function current(run,s){
-  if(run.status==='failed') return 'Review stopped';
-  if(run.status==='paused') return stages[run.stage]||'Safe stop';
-  if(run.status==='limit_reached') return 'Review budget used';
-  if(run.status==='running'&&!run.processAlive) return 'Last saved step · '+(stages[run.stage]||plain(run.stage));
+  if(run.status==='failed') return t('Review stopped');
+  if(run.status==='paused') return t(stages[run.stage])||t('Safe stop');
+  if(run.status==='limit_reached') return t('Review budget used');
+  if(run.status==='running'&&!run.processAlive) return t('Last saved step')+' · '+(t(stages[run.stage])||plain(run.stage));
   const active=s.ActiveRoleCall;
-  if(s.ActiveHostGateRecovery?.Name) return s.ActiveHostGateRecovery.Name;
-  if(active) return active.Role+' · '+({
-    orientation:'Clarifying the goal',review:'Reviewing changes',classify:'Checking the review result',
-    advice:'Planning a repair',fix:'Editing files',assessment:'Assessing the fix',completion:'Checking the goal',
-    critique:'Evaluating working practices',lessons:'Looking for lessons'
+  if(s.ActiveHostGateRecovery?.Name) return checkName(s.ActiveHostGateRecovery.Name);
+  if(active) return t(active.Role)+' · '+({
+    orientation:t('Clarifying the goal'),review:t('Reviewing changes'),classify:t('Checking the review result'),
+    advice:t('Planning a repair'),fix:t('Editing files'),assessment:t('Assessing the fix'),completion:t('Checking the goal'),
+    critique:t('Evaluating working practices'),lessons:t('Looking for lessons')
   }[active.Phase]||phase(active));
-  return stages[run.stage]||plain(run.stage);
+  return t(stages[run.stage])||plain(run.stage);
 }
 function attention(run,s,pending){
   const area=byId('attention');
@@ -115,24 +123,24 @@ function attention(run,s,pending){
   if(run.status==='paused'){
     const pause=s.Operator.Pause;
     const reasons=s.Operator.Requests.filter(r=>pause.RequestIds.includes(r.Id));
-    const box=row((run.pauseId?'User pause':'Agent pause')+' · '+points[pause.At],
+    const box=row((run.pauseId?t('User pause'):t('Agent pause'))+' · '+t(points[pause.At]),
       reasons.map(r=>r.Message).join('\n'),'banner wait');
-    if(reasons.some(r=>r.Missed)) box.append(el('p','The requested point had passed. The loop stopped at the next safe point.'));
-    if(run.pauseId) box.append(el('small','Only you or an agent you explicitly authorize can release this pause.'));
+    if(reasons.some(r=>r.Missed)) box.append(el('p',t('The requested point had passed. The loop stopped at the next safe point.')));
+    if(run.pauseId) box.append(el('small',t('Only you or an agent you explicitly authorize can release this pause.')));
     area.append(box);
-  }else if(s.BlockedReason) area.append(row('Review stopped',s.BlockedReason,'banner bad'));
-  else if(run.status==='limit_reached') area.append(row('Round limit reached','Resume to continue with a fresh round budget. Saved work is preserved.','banner wait'));
+  }else if(s.BlockedReason) area.append(row(t('Review stopped'),s.BlockedReason,'banner bad'));
+  else if(run.status==='limit_reached') area.append(row(t('Round limit reached'),t('Resume to continue with a fresh round budget. Saved work is preserved.'),'banner wait'));
   else if(run.status==='running'&&!run.processAlive)
-    area.append(row('Worker not detected','Showing the last checkpoint. Check Diagnostics before restarting from the terminal.','banner wait'));
+    area.append(row(t('Worker not detected'),t('Showing the last checkpoint. Check Diagnostics before restarting from the terminal.'),'banner wait'));
   const pause=pending.find(r=>r.Kind==='pause');
-  if(pause) area.append(row('Pause requested · '+points[pause.PauseAt],pause.Message,'banner wait'));
+  if(pause) area.append(row(t('Pause requested')+' · '+t(points[pause.PauseAt]),pause.Message,'banner wait'));
 }
 
 // A review can loop back or skip steps. Draw the recorded sequence only.
 function timeline(run,s,calls){
   const chart=el('section',null,'box chart');
   const header=el('div',null,'line');
-  header.append(el('h2','Run timeline'),jump('Roles','All calls'));
+  header.append(el('h2',t('Run timeline')),jump('Roles',t('All calls')));
   chart.append(header);
   const trail=el('ol',null,'trail');
   const active=s.ActiveRoleCall;
@@ -149,22 +157,22 @@ function timeline(run,s,calls){
   for(const c of calls.slice(-5)){
     const button=step(phase(c),duration(roleDuration(c)),c.Success?'done':'bad',c.Success?'check':'finding',
       ()=>openTab('Roles',c.CallId));
-    button.title=roleTitle(c)+' · '+(c.Success?'Call finished':'Call failed');
+    button.title=roleTitle(c)+' · '+(c.Success?t('Call finished'):t('Call failed'));
     button.setAttribute('aria-label',button.title);
   }
-  const short=run.status==='paused'?'Paused':run.status==='limit_reached'?'Limit':run.status==='failed'?'Failed':
-    run.status==='completed'?'Complete':active?phase(active):run.stage==='testing'?'Test':s.ActiveHostGateRecovery?'Checks':'Next';
+  const short=run.status==='paused'?t('Paused'):run.status==='limit_reached'?t('Limit'):run.status==='failed'?t('Failed'):
+    run.status==='completed'?t('Complete'):active?phase(active):run.stage==='testing'?t('Test'):s.ActiveHostGateRecovery?t('Checks'):t('Next');
   const glyph=run.status==='paused'?'pause':run.status==='completed'?'check':run.status==='failed'?'finding':
     s.ActiveHostGateRecovery?'test':'round';
   const tone=run.status==='failed'?'bad':run.status==='paused'||run.status==='limit_reached'?'wait':'';
-  const here=step(short,run.status==='running'&&run.processAlive?'Now':'Last step','now '+tone,
+  const here=step(short,run.status==='running'&&run.processAlive?t('Now'):t('Last step'),'now '+tone,
     glyph,()=>openTab(active?'Roles':s.ActiveHostGateRecovery?'Tests':run.status==='paused'?'Interventions':'Diagnostics'));
   here.setAttribute('aria-current','step');
   const footer=el('div',null,'line checkpoint');
   footer.append(el('strong',current(run,s)));
   const test=s.LastFixerResult?.testExecution;
-  if(test&&!s.ActiveHostGateRecovery) footer.append(jump('Tests',test.Passed?'Targeted test passed':'Targeted test failed'));
-  const stamp=el('small','Saved '+time(run.updated));
+  if(test&&!s.ActiveHostGateRecovery) footer.append(jump('Tests',test.Passed?t('Targeted test passed'):t('Targeted test failed')));
+  const stamp=el('small',t('Saved {0}',time(run.updated)));
   stamp.title=new Date(run.updated).toLocaleString();
   footer.append(stamp);
   chart.append(trail,footer);
@@ -177,7 +185,7 @@ function overview(run,s,calls,open,pending){
     ['commit','Commits',s.LoopCommits.length,'Changes'],['clean','Clean passes',run.clean,'Diagnostics']
   ]){
     const cell=action('',()=>openTab(section),key);
-    cell.append(icon(key),el('span',name),el('strong',value));
+    cell.append(icon(key),el('span',t(name)),el('strong',value.toLocaleString()));
     metrics.append(cell);
   }
   panel.append(metrics);
@@ -185,48 +193,48 @@ function overview(run,s,calls,open,pending){
   const columns=el('div',null,'columns');
   function card(name,link,caption){
     const box=el('section',null,'box'),header=el('div',null,'line');
-    header.append(el('h2',name),jump(link,caption));
+    header.append(el('h2',t(name)),jump(link,t(caption)));
     box.append(header);
     columns.append(box);
     return box;
   }
   const work=card('Open findings','Findings','View all');
-  if(!open.length) work.append(el('p','No open findings recorded.'));
+  if(!open.length) work.append(el('p',t('No open findings recorded.')));
   for(const f of open.slice(0,3)) work.append(row(f.Title,f.Description,'entry'));
   const paths=s.ChangedPaths||[];
-  if(paths.length) work.append(jump('Changes',paths.length+' changed '+(paths.length===1?'file':'files')));
-  else if(s.LoopCommits.length) work.append(jump('Changes','Inspect commits'));
+  if(paths.length) work.append(jump('Changes',t(paths.length===1?'{0} changed file':'{0} changed files',paths.length.toLocaleString())));
+  else if(s.LoopCommits.length) work.append(jump('Changes',t('Inspect commits')));
   const recent=card('Recent decisions','Roles','History');
-  if(!calls.length) recent.append(el('p','Waiting for the first role result.'));
+  if(!calls.length) recent.append(el('p',t('Waiting for the first role result.')));
   for(const c of calls.slice(-3).reverse()) recent.append(row(roleName(c),decision(c),'entry'));
   const requests=card('Interventions','Interventions','Track requests');
   if(pending.length){
     for(const r of pending.slice(0,3)) requests.append(row(requestTitle(r),r.Message||r.Reason,'entry'));
   }else if(s.Operator.Requests.length){
     for(const r of s.Operator.Requests.slice(-2).reverse()) requests.append(row(requestTitle(r),r.Message||r.Rejection,'entry'));
-  }else requests.append(el('p','No requests waiting.'));
+  }else requests.append(el('p',t('No requests waiting.')));
   const goal=card('Goal','Goal','View work');
-  goal.append(el('p',s.ArchitectWork?.Goal?.statement||s.TaskContext||'The Architect will establish the goal.'));
+  goal.append(el('p',s.ArchitectWork?.Goal?.statement||s.TaskContext||t('The Architect will establish the goal.')));
   panel.append(columns);
 }
 function requestTitle(r){
   const title={message:'Evidence',pause:'Pause',critic_request:'Critic feedback',architect_reassessment:'Reassessment'}[r.Kind]||'Request';
-  const delivery=r.Deliveries?.map(d=>d.Role+' '+d.Status).join(', ');
-  return [title,r.Status||delivery,r.PendingTo?.join(', ')||(!delivery&&r.To?.join(', ')),points[r.PauseAt]].filter(Boolean).join(' · ');
+  const delivery=r.Deliveries?.map(d=>t(d.Role)+' · '+t(d.Status)).join(', ');
+  return [t(title),t(r.Status)||delivery,r.PendingTo?.map(v=>t(v)).join(', ')||(!delivery&&r.To?.map(v=>t(v)).join(', ')),t(points[r.PauseAt])].filter(Boolean).join(' · ');
 }
 function roleChart(calls){
   const totals=new Map();
   for(const c of calls) totals.set(c.Role,(totals.get(c.Role)||0)+roleDuration(c));
   const sum=[...totals.values()].reduce((a,b)=>a+b,0);
   if(!sum) return;
-  const chart=row('Time in recorded calls');
+  const chart=row(t('Time in recorded calls'));
   for(const [role,total] of totals){
     const line=el('div',null,'bar');
     const bar=el('meter');
     bar.max=sum;
     bar.value=total;
-    bar.setAttribute('aria-label',role);
-    line.append(el('span',role),bar,el('small',duration(total)));
+    bar.setAttribute('aria-label',t(role));
+    line.append(el('span',t(role)),bar,el('small',duration(total)));
     chart.append(line);
   }
   panel.append(chart);
@@ -240,22 +248,22 @@ function section(name,{run,state:s,pending}){
   switch(name){
     case 'Overview': overview(run,s,calls,open,pending); break;
     case 'Goal':
-      panel.append(row('Original assignment',s.TaskContext||'Inferred from the repository and changes.'));
-      panel.append(row('Shared goal',s.ArchitectWork.Goal?.statement||'Waiting for the Architect.'));
-      details('Goal sources and uncertainties',s.ArchitectWork.Goal);
+      panel.append(row(t('Original assignment'),s.TaskContext||t('Inferred from the repository and changes.')));
+      panel.append(row(t('Shared goal'),s.ArchitectWork.Goal?.statement||t('Waiting for the Architect.')));
+      details(t('Goal sources and uncertainties'),s.ArchitectWork.Goal);
       for(const order of s.ArchitectWork.Orders)
-        details(order.status+' · '+order.objective,order,order.outcomeEvidence||order.doneWhen);
-      details('Overall assessment',s.ArchitectWork.OverallAssessment);
+        details(t(order.status)+' · '+order.objective,order,order.outcomeEvidence||order.doneWhen);
+      details(t('Overall assessment'),s.ArchitectWork.OverallAssessment);
       break;
     case 'Findings':
-      if(!findings.length) panel.append(row('No findings recorded'));
+      if(!findings.length) panel.append(row(t('No findings recorded')));
       for(const f of [...open,...findings.filter(f=>!open.includes(f)).reverse()])
-        details((open.includes(f)?'Active':'History · '+f.Status)+' · '+f.Title,f,f.Description);
-      details('Latest review',s.LastReview);
-      details('Last repair',s.LastFixerResult);
+        details((open.includes(f)?t('Active'):t('History')+' · '+t(f.Status))+' · '+f.Title,f,f.Description);
+      details(t('Latest review'),s.LastReview);
+      details(t('Last repair'),s.LastFixerResult);
       break;
     case 'Roles':
-      if(active) details('Active · '+active.Role,active,phase(active)+' · '+active.Model);
+      if(active) details(t('Active')+' · '+t(active.Role),active,phase(active)+' · '+active.Model);
       roleChart(calls);
       for(const c of calls.slice().reverse()){
         details(roleTitle(c)+' · '+duration(roleDuration(c)),c,decision(c));
@@ -264,29 +272,29 @@ function section(name,{run,state:s,pending}){
       files(/\.instructions\.txt$/);
       break;
     case 'Changes':
-      panel.append(row('Verified commits',s.LoopCommits.join('\n')||'No commits yet.'));
-      if(s.ChangedPaths?.length) panel.append(row('Files at the last checkpoint',s.ChangedPaths.join('\n')));
-      details('Prepared commit',s.PendingCommit,s.PendingCommit?.Message);
+      panel.append(row(t('Verified commits'),s.LoopCommits.join('\n')||t('No commits yet.')));
+      if(s.ChangedPaths?.length) panel.append(row(t('Files at the last checkpoint'),s.ChangedPaths.join('\n')));
+      details(t('Prepared commit'),s.PendingCommit,s.PendingCommit?.Message);
       showDiff(run);
       break;
     case 'Tests':
-      if(gate) details('Current check · '+gate.Name,gate,gate.Executable);
-      if(test) details('Targeted test · '+(test.Passed?'Passed':'Failed'),test,test.FilePath+' · Exit '+test.ExitCode);
-      if(s.LastCommand) details('Last check · '+s.LastCommand.Name+' · Exit '+s.LastCommand.ExitCode,s.LastCommand,s.LastCommand.Excerpt);
-      if(!gate&&!test&&!s.LastCommand) panel.append(row('No recorded checks yet'));
+      if(gate) details(t('Current check')+' · '+checkName(gate.Name),gate,gate.Executable);
+      if(test) details(t('Targeted test')+' · '+(test.Passed?t('Passed'):t('Failed')),test,test.FilePath+' · '+t('Exit {0}',test.ExitCode));
+      if(s.LastCommand) details(t('Last check')+' · '+checkName(s.LastCommand.Name)+' · '+t('Exit {0}',s.LastCommand.ExitCode),s.LastCommand,s.LastCommand.Excerpt);
+      if(!gate&&!test&&!s.LastCommand) panel.append(row(t('No recorded checks yet')));
       files(/(?:^|-)gate-/,(gate||s.LastCommand)?.LogPath?.split(/[\\/]/).pop());
       break;
     case 'Interventions':
       for(const r of pending.filter(r=>r.Source==='mailbox')) details(requestTitle(r),r,r.Message||r.Reason);
       for(const r of s.Operator.Requests.slice().reverse()) details(requestTitle(r),r,r.Message||r.Rejection);
-      if(!panel.childElementCount) panel.append(row('No requests yet','Use Intervene to send evidence or request feedback.'));
-      details('Pause checkpoint',s.Operator.Pause);
+      if(!panel.childElementCount) panel.append(row(t('No requests yet'),t('Use Intervene to send evidence or request feedback.')));
+      details(t('Pause checkpoint'),s.Operator.Pause);
       break;
     case 'Diagnostics':
-      panel.append(row('Repository',run.repo+'\n'+run.branch+' · '+run.id));
-      details('Process and checkpoint',run,run.root);
-      details('Execution',{models:s.ModelSettings,base:s.ReviewBaseCommit,head:s.CurrentHead,lessons:s.LessonsLearned,
-        started:s.CreatedAt,attempt:s.ActiveFixAttempt},'Last checkpoint · '+new Date(run.updated).toLocaleString());
+      panel.append(row(t('Repository'),run.repo+'\n'+run.branch+' · '+run.id));
+      details(t('Process and checkpoint'),run,run.root);
+      details(t('Execution'),{models:s.ModelSettings,base:s.ReviewBaseCommit,head:s.CurrentHead,lessons:s.LessonsLearned,
+        started:s.CreatedAt,attempt:s.ActiveFixAttempt},t('Last checkpoint')+' · '+new Date(run.updated).toLocaleString());
       files(/./);
       break;
   }

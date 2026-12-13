@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -9,6 +8,33 @@ namespace ReviewLoop;
 
 internal static class Dashboard
 {
+    static readonly string[] Languages = ["de", "es", "fr", "it", "pt"];
+
+    static string Asset(string name)
+    {
+        using var stream = typeof(Dashboard).Assembly.GetManifestResourceStream("ReviewLoop.www." + name)
+            ?? throw new InvalidOperationException("Missing dashboard asset " + name);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    static string LanguagePath => Path.Join(Runs.Home, "dashboard-language.json");
+    static bool Supported(string language) => language is "auto" or "en" || Languages.Contains(language);
+
+    static string Preference()
+    {
+        try
+        {
+            var language = Runs.Read(LanguagePath).GetValue<string>();
+            return Supported(language) ? language : "auto";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            return "auto";
+        }
+    }
+
     internal static async Task Serve(bool open)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
@@ -55,8 +81,9 @@ internal static class Dashboard
                 res.StatusCode = 409;
                 await res.WriteAsJsonAsync(new
                 {
+                    code = ex.Data["code"] ?? (ex is ArgumentException or FormatException ? "invalidRequest" : "unavailable"),
                     error = ex is ArgumentException or InvalidOperationException
-                    ? Safe.Text(ex.Message) : "Run data unavailable. Refresh and check the local terminal."
+                    ? Safe.Text(ex.Message) : null
                 });
             }
         });
@@ -70,15 +97,30 @@ internal static class Dashboard
                 $"default-src 'none'; frame-ancestors 'none'; script-src 'nonce-{nonce}'";
             return Results.Content($"<script nonce='{nonce}'>sessionStorage.setItem('key','{key}');location.replace('/')</script>", "text/html");
         });
+        var translations = Languages.ToDictionary(code => code, code => JsonNode.Parse(Asset(code + ".json")));
         foreach (var (file, type) in new[] { ("index.html", "text/html"), ("app.js", "text/javascript"),
-            ("views.js", "text/javascript"), ("style.css", "text/css") })
+            ("views.js", "text/javascript"), ("language.js", "text/javascript"), ("style.css", "text/css") })
         {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ReviewLoop.www." + file)
-                ?? throw new InvalidOperationException("Missing dashboard asset " + file);
-            using var content = new StreamReader(stream);
-            string body = content.ReadToEnd();
+            string body = Asset(file);
+            if (file == "language.js")
+                body = "'use strict';\nconst translations=" + System.Text.Json.JsonSerializer.Serialize(translations) + ";\n" + body;
             app.MapGet(file == "index.html" ? "/" : "/" + file, () => Results.Content(body, type));
         }
+        app.MapGet("/api/language", () => new { language = Preference() });
+        app.MapPost("/api/language", (LanguagePreference choice) =>
+        {
+            if (!Supported(choice.Language)) return Results.BadRequest(new { code = "invalidRequest" });
+            try
+            {
+                Directory.CreateDirectory(Runs.Home);
+                Checkpoint.Write(LanguagePath, JsonValue.Create(choice.Language)!);
+                return Results.Ok(new { language = choice.Language });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Results.Conflict(new { code = "languageSave" });
+            }
+        });
         app.MapGet("/api/runs", () => Runs.List().OrderByDescending(r => r.Updated).ToArray());
         app.MapGet("/api/run/{id}", (string id) => Detail(id));
         app.MapGet("/api/run/{id}/pending", (string id) =>
@@ -93,7 +135,7 @@ internal static class Dashboard
         {
             var file = Files(Runs.Get(id)).ElementAt(index);
             if (name != null && name != Path.GetFileName(file))
-                throw new InvalidOperationException("The file list changed. Refresh the selected evidence.");
+                throw new InvalidOperationException("The file list changed. Refresh the selected evidence.") { Data = { ["code"] = "evidenceChanged" } };
             return ReadPage(file, offset ?? 0);
         });
         app.MapPost("/api/run/{id}/actions", (string id, Intervention command) =>
@@ -108,7 +150,7 @@ internal static class Dashboard
                 info.ArgumentList.Add(string.IsNullOrEmpty(command.Target) ? "resume" : "release");
                 info.ArgumentList.Add(id);
                 if (!string.IsNullOrEmpty(command.Target)) info.ArgumentList.Add(Guid.Parse(command.Target).ToString());
-                using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start worker.");
+                using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start worker.") { Data = { ["code"] = "workerStart" } };
                 return Results.Accepted();
             }
             return Results.Ok(new { requestId = Operator.Publish(run, command, true, dashboard: true) });
@@ -132,6 +174,8 @@ internal static class Dashboard
         }
         finally { File.Delete(launcher); Directory.Delete(folder); }
     }
+
+    sealed record LanguagePreference(string Language);
 
     static object Detail(string id)
     {

@@ -124,6 +124,26 @@ Internal model reasoning and unrestricted file browsing are excluded.
 Keep secrets out of operator text, arguments, prompts and repository files.
 Redaction is a precaution and cannot identify every possible secret.
 
+### Dashboard language
+
+The language menu below the ReviewLoop logo defaults to **Automatic**. The
+first supported language in the browser's preference list wins. Regional
+variants share a translation, so `fr-CA` selects French. If none match,
+the dashboard uses English. Dates, times and numbers follow the browser locale.
+
+Choose English, German, French, Spanish, Italian or Portuguese to switch
+without leaving the selected run or losing an unsent message. The dashboard
+stores this preference in `dashboard-language.json` in the user's ReviewLoop
+data directory. New sessions using that directory inherit the choice across
+projects, browsers and ports. Select **Automatic** to follow each browser again.
+
+All translations ship with the application. Search accepts translated status
+labels and original status codes. The dashboard keeps messages, role output,
+paths, logs and diffs in their original form. The language setting does not
+change model instructions, project profiles or the CLI.
+
+### Interventions
+
 Use the displayed run ID for a CLI action. A request ID can be supplied with
 `--id GUID` to retry an identical publication. A new message needs a new ID.
 
