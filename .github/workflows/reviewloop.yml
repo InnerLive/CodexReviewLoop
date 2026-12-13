@@ -1,0 +1,75 @@
+name: Review Loop package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.rid }} / ${{ matrix.check }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, runner: windows-2025, check: native }
+          - { rid: win-arm64, runner: windows-11-arm, check: native }
+          - { rid: osx-x64, runner: macos-15-intel, check: native }
+          - { rid: osx-arm64, runner: macos-15, check: native }
+          - { rid: linux-x64, runner: ubuntu-24.04, check: native }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, check: native }
+          - { rid: linux-musl-x64, runner: ubuntu-24.04, check: alpine }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, check: alpine }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish application and standalone fake CLI
+        shell: bash
+        run: |
+          dotnet publish app/ReviewLoop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o "$RUNNER_TEMP/package"
+          dotnet publish tests/FakeCodex -c Release -r ${{ matrix.rid }} --self-contained true -o "$RUNNER_TEMP/fake"
+      - name: Run C# regression and package checks
+        if: matrix.check == 'native'
+        shell: bash
+        env:
+          REVIEWLOOP_TEST_PACKAGE: ${{ runner.temp }}/package/reviewloop${{ runner.os == 'Windows' && '.exe' || '' }}
+          REVIEWLOOP_TEST_FAKE: ${{ runner.temp }}/fake/FakeCodex${{ runner.os == 'Windows' && '.exe' || '' }}
+          REVIEWLOOP_BROWSER: ${{ (matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64' || matrix.rid == 'win-x64') && '1' || '0' }}
+        run: |
+          dotnet build tests/dotnet -c Release
+          # Keep process environment changes isolated. The third partition
+          # automatically picks up new classes.
+          suite=tests/dotnet/bin/Release/net10.0/ReviewLoop.Tests.dll
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName~OperatorIntegration|FullyQualifiedName~BoundaryTests' &
+          operators=$!
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName~RecoveryTests|FullyQualifiedName~RetrospectiveTests|FullyQualifiedName~RestartTests' &
+          recovery=$!
+          dotnet vstest "$suite" '--TestCaseFilter:FullyQualifiedName!~OperatorIntegration&FullyQualifiedName!~BoundaryTests&FullyQualifiedName!~RecoveryTests&FullyQualifiedName!~RetrospectiveTests&FullyQualifiedName!~RestartTests' &
+          remaining=$!
+          status=0
+          for pid in "$operators" "$recovery" "$remaining"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
+      - name: Test native musl package offline in Alpine
+        if: matrix.check == 'alpine'
+        shell: bash
+        run: |
+          dotnet build tests/dotnet -c Release
+          docker pull mcr.microsoft.com/dotnet/sdk:10.0-alpine
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/package:/package:ro" -v "$RUNNER_TEMP/fake:/fake:ro" \
+            -v "$PWD/tests/dotnet/bin/Release/net10.0:/tests:ro" \
+            -e REVIEWLOOP_TEST_PACKAGE=/package/reviewloop -e REVIEWLOOP_TEST_FAKE=/fake/FakeCodex \
+            mcr.microsoft.com/dotnet/sdk:10.0-alpine dotnet vstest /tests/ReviewLoop.Tests.dll \
+            '--TestCaseFilter:FullyQualifiedName~PackageTests|FullyQualifiedName~WorkflowTests|FullyQualifiedName~SupervisionTests'

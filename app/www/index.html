@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReviewLoop · Runs</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/language.js"></script>
+  <script defer src="/views.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body hidden>
+<aside>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <path d="M27 13A11.5 11.5 0 0 0 6 9L3 13m0-8v8h8M5 19a11.5 11.5 0 0 0 21 4l3-4m0 8v-8h-8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>ReviewLoop
+    </div>
+    <button id="guide">Guide</button>
+  </header>
+  <select id="language" disabled aria-label="Language">
+    <option value="auto">Automatic</option>
+  </select>
+  <div id="language-error" role="alert"></div>
+  <div class="rail-title">Runs <span id="count">0</span></div>
+  <input id="filter" type="search" aria-label="Filter runs" placeholder="Find project, branch or ID" hidden>
+  <nav id="runs" aria-label="Local reviews"></nav>
+  <div id="connection" role="status">Connecting…</div>
+</aside>
+<main>
+  <p id="offline" role="alert" hidden></p>
+  <section id="empty" hidden>
+    <div class="intro">
+      <svg viewBox="0 0 180 62" width="180" aria-hidden="true">
+        <path d="M15 30h28c23 0 22-18 46-18s24 18 46 18h30M43 30c23 0 22 18 46 18s24-18 46-18" fill="none" stroke="#847bd6" stroke-width="3"/>
+        <g fill="#fff" stroke="#5850bb" stroke-width="3"><circle cx="15" cy="30" r="7"/><circle cx="89" cy="12" r="7"/><circle cx="165" cy="30" r="7"/></g>
+        <circle cx="89" cy="48" r="10" fill="#08795d"/><path d="m84 48 4 4 6-8" fill="none" stroke="white" stroke-width="2.5"/>
+      </svg>
+      <h1>No active reviews</h1>
+      <p>Ask Codex to run ReviewLoop, or start it from a trusted project with a clean branch.</p>
+      <div class="snippet"><code>reviewloop run --repo .</code><button id="copy">Copy</button></div>
+      <p class="muted">Reviews appear here automatically. ReviewLoop can edit files and commit accepted fixes.</p>
+    </div>
+  </section>
+  <article hidden id="detail">
+    <div class="line top">
+      <div>
+        <div class="heading"><h1 id="title"></h1><span id="state"></span></div>
+        <div id="branch"></div>
+      </div>
+      <div class="actions">
+        <button id="pause">Pause…</button>
+        <button id="resume" class="primary" hidden>Resume</button>
+        <button id="control">Intervene</button>
+      </div>
+    </div>
+    <div id="notice" role="status"></div>
+    <div id="attention"></div>
+    <nav id="tabs" aria-label="Run sections"></nav>
+    <section id="panel" aria-label="Selected section"></section>
+  </article>
+</main>
+
+<dialog id="help" aria-labelledby="help-title">
+  <div class="line"><h2 id="help-title">Quick guide</h2><button class="close" aria-label="Close">×</button></div>
+  <h3>How do I read a run?</h3>
+  <p>Choose a project and branch. The timeline shows the latest recorded calls and the current step. A round starts with a new review. Fixes can repeat within a round.</p>
+  <h3>Who should receive my input?</h3>
+  <p>The Reviewer looks for problems. The Architect plans and evaluates solutions. The Fixer edits files. Use Intervene to send evidence, ask for a new assessment or request feedback on how the team works.</p>
+  <h3>When can I pause?</h3>
+  <p>Choose a safe stopping point. A running command finishes first. Check Interventions for delivery and wait for Paused before inspecting the work. Leave the files and Git index unchanged.</p>
+  <h3>When is it done?</h3>
+  <p>Clean passes count reviews without findings on the same commit. A fix commit resets the count. The loop also checks the overall goal and required tests before completion.</p>
+</dialog>
+
+<dialog id="dialog" aria-labelledby="command-title">
+  <form id="command" novalidate>
+    <div class="line"><h2 id="command-title">Intervene</h2><button type="button" class="close" aria-label="Close">×</button></div>
+    <p id="destination"></p>
+    <label>Action<select id="action">
+      <option value="message">Send evidence</option>
+      <option value="reassess">Request Architect reassessment</option>
+      <option value="critic">Request Critic feedback</option>
+      <option value="pause">Pause at a safe point</option>
+    </select></label>
+    <fieldset id="recipients"><legend>Deliver to</legend>
+      <label><input type="checkbox" name="role" value="Reviewer">Reviewer</label>
+      <label><input type="checkbox" name="role" value="Architect" checked>Architect</label>
+      <label><input type="checkbox" name="role" value="Fixer">Fixer</label>
+      <label><input id="required" type="checkbox">Require delivery before the next commit that can still be changed, or before completion</label>
+    </fieldset>
+    <label id="boundary" hidden>Pause point<select id="at">
+      <option value="AfterRole">After the current role</option>
+      <option value="AfterRound">After this review round</option>
+      <option value="BeforeCommit">Before commit preparation</option>
+      <option value="BeforeCompletion">Before completion</option>
+    </select></label>
+    <p id="hint"></p>
+    <label><span id="prompt">Reason or evidence</span><textarea id="message" rows="4" required maxlength="4000"></textarea></label>
+    <p id="error" role="alert"></p>
+    <button class="primary" id="send">Send request</button>
+  </form>
+</dialog>
+</body>
+</html>

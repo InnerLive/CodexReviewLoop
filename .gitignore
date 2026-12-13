@@ -33,3 +33,12 @@ Thumbs.db
 *.key
 *.pem
 *.pfx
+app/bin/
+app/obj/
+app/out/
+tests/dotnet/bin/
+tests/dotnet/obj/
+tests/FakeCodex/bin/
+tests/FakeCodex/obj/
+.codex-review-loop.toml
+.codex/review-loop.toml

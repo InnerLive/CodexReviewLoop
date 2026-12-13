@@ -6,7 +6,7 @@ add new guidance here only for recurring mistakes or review feedback.
 
 ## Repository overview
 
-Codex Review Loop is a Windows-first PowerShell 7 CLI that reviews a branch,
+Codex Review Loop is a cross-platform C# and .NET 10 CLI that reviews a branch,
 fixes findings, verifies the exact worktree, runs repository-owned gates, and
 commits only accepted work. Its primary requirement is reliable unattended
 operation: a developer should be able to start a run and walk away.
@@ -24,19 +24,19 @@ Optimize in this order:
 
 | Path | Purpose |
 |---|---|
-| `codex-review-loop.ps1` | Public CLI entry point |
-| `CodexReviewLoop.psm1` | Module composition and exports |
-| `src/Common.ps1` | Configuration, paths, and shared helpers |
-| `src/Cli.ps1` | Central Codex CLI process adapter |
-| `src/State.ps1` | Durable run state and finding ledger |
-| `src/Roles.ps1` | Role orchestration and contracts |
-| `src/Loop.ps1` | Review/fix/verify/commit state machine |
-| `src/Console.ps1` | Terminal rendering and transcript selection |
+| `app/Program.cs` | CLI and command dispatch |
+| `app/Profiles.cs`, `app/Configuration*.cs` | TOML, migration and live configuration |
+| `app/CodexClient.cs`, `app/Process*.cs` | Authenticated local CLI adapter and process ownership |
+| `app/Engine.cs`, `app/Checkpoint.cs`, `app/FindingLedger.cs` | Durable state and invocation lifecycle |
+| `app/Workflow.cs`, `app/Roles.cs`, `app/Architecture.cs`, `app/Retrospective.cs` | Review cycle and role contracts |
+| `app/Repository*.cs`, `app/TransactionCommit.cs`, `app/Verification.cs`, `app/HostGateRunner.cs` | Recovery, verification and Git transactions |
+| `app/Operator.cs`, `app/Runs.cs`, `app/Dashboard.cs`, `app/www/` | Shared control plane and local browser UI |
+| `app/ConsoleRenderer.cs`, `app/Terminal.cs` | Terminal and transcript cursor |
+| `src/*.cs` | Git transport, base selection, classification and cycle decisions |
 | `prompts/` | Versioned role prompts |
 | `schemas/` | Closed JSON schemas for structured roles |
-| `tests/CodexReviewLoop.Tests.ps1` | Main behavior and integration suite |
-| `tests/Reliability.Tests.ps1` | Process, recovery, and safety suite |
-| `tests/FakeCodex.ps1` | Deterministic fake CLI for tests |
+| `tests/dotnet/` | xUnit behavior, process and integration suites |
+| `tests/FakeCodex/` | Standalone deterministic peer |
 | `docs/how-it-works.md` | Canonical workflow explanation |
 | `docs/configuration.md` | Profiles and live configuration |
 | `docs/operations.md` | Operation, resume, and failure handling |
@@ -48,75 +48,27 @@ Optimize in this order:
   `docs/how-it-works.md`, the owning source file, related prompt/schema, and
   matching tests.
 - Profile or public-option changes: also read `docs/configuration.md`,
-  `codex-review-loop.ps1`, and profile tests.
+  `app/Program.cs`, and profile tests.
 - Terminal, timeout, recovery, or process-lifecycle changes: also read
-  `docs/operations.md` and `tests/Reliability.Tests.ps1`.
+  `docs/operations.md` and the matching transport and recovery tests.
 - When a reliability issue resembles behavior in `archive/`, inspect the
   archived implementation and tests, then reuse the invariant rather than the
   old monolith.
 
 ## Development commands
 
-Run from the repository root with PowerShell 7.
+Use the .NET 10 SDK and Git. Run from the repository root.
 
-Run the fast state and orchestration-independent iteration suite:
-
-```powershell
-pwsh -NoProfile -File .\tests\Invoke-TestSuites.ps1 -Mode Fast
-```
-
-Run the complete partitioned suite, including process and recovery boundaries:
-
-```powershell
-pwsh -NoProfile -File .\tests\Invoke-TestSuites.ps1 -Mode Full
-```
-
-Show public help without starting a run:
-
-```powershell
-pwsh -NoProfile -File .\codex-review-loop.ps1 -Help
-```
-
-Run the main suite:
-
-```powershell
-$result = Invoke-Pester -Script .\tests\CodexReviewLoop.Tests.ps1 -PassThru
-if ($result.FailedCount -gt 0) { throw "Main Pester suite failed." }
-```
-
-Run the reliability suite:
-
-```powershell
-$result = Invoke-Pester -Script .\tests\Reliability.Tests.ps1 -PassThru
-if ($result.FailedCount -gt 0) { throw "Reliability Pester suite failed." }
-```
-
-Parse active PowerShell files:
-
-```powershell
-$files = rg --files -g '*.ps1' -g '*.psm1' -g '*.psd1' -g '!archive/**' -g '!runs/**'
-foreach ($file in $files) {
-    $tokens = $null
-    $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseFile(
-        (Resolve-Path $file), [ref]$tokens, [ref]$errors)
-    if ($errors) { throw "PowerShell parse failed: $file" }
-}
-```
-
-Parse schemas and check the patch:
-
-```powershell
-Get-ChildItem .\schemas\*.json | ForEach-Object {
-    Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json | Out-Null
-}
+```text
+dotnet build tests/dotnet -c Release
+dotnet test tests/dotnet -c Release --filter FullyQualifiedName~Contracts
+dotnet test tests/dotnet -c Release
+dotnet run --project app -- --help
 git diff --check
 ```
 
-Do not run a productive review loop against a real project while developing
-this repository. Use `FakeCodex.ps1` and temporary Git repositories. A bounded
-live CLI smoke test is appropriate only when fake-process evidence cannot prove
-the behavior.
+Use only disposable repositories and FakeCodex during development. For browser,
+WSL and explicitly enabled live tests see [the validation record](docs/parity/README.md).
 
 ## Non-negotiable constraints
 
@@ -124,7 +76,7 @@ the behavior.
   Codex CLI. Never add direct OpenAI HTTP/API access, credentials, or fallback.
 - Keep the tool repository-agnostic. Reviewed repositories and their product
   knowledge must not become runtime dependencies.
-- The modular root CLI is the only active implementation. Do not add a second
+- The C# CLI is the only active implementation. Do not add a second
   execution path or legacy compatibility shim.
 - Public repository content is English.
 - Never start or resume a productive review loop unless the user explicitly
@@ -147,7 +99,7 @@ switch, or output-file switch. Supplemental Reviewer guidance may only use its
 supported developer-instructions setting.
 
 Resolve role models and reasoning through the central preset configuration in
-`src/Common.ps1`. See [model tiers](docs/configuration.md#model-tiers-and-speed)
+`app/ConfigurationModels.cs`. See [model tiers](docs/configuration.md#model-tiers-and-speed)
 for selection, profile overrides, and checkpoint behavior.
 
 - Analysis roles must leave HEAD, index, tracked files, and untracked files
@@ -206,7 +158,7 @@ for selection, profile overrides, and checkpoint behavior.
 
 ## Engineering conventions
 
-- Use Windows-native PowerShell and Windows paths.
+- Use portable .NET and exercise native Windows paths as well as Unix paths.
 - Use `rg`/`rg --files` for discovery and `apply_patch` for hand-written edits.
 - Put future directory-specific guidance in the closest nested `AGENTS.md`
   instead of expanding this root file with local rules.
@@ -220,7 +172,7 @@ for selection, profile overrides, and checkpoint behavior.
 
 ## Code Review Rules
 
-- Flag any direct API/model call outside `src/Cli.ps1`; the safe path is the
+- Flag any direct API/model call outside `app/CodexClient.cs`; the safe path is the
   central authenticated Codex CLI adapter.
 - Flag reviewer positional prompts or schemas; the safe path is native
   `codex review --base` plus optional supported developer instructions.
@@ -239,12 +191,11 @@ for selection, profile overrides, and checkpoint behavior.
 Before handing off a change:
 
 1. Run focused tests for the changed responsibility.
-2. Run both full Pester suites for orchestration, persistence, process,
-   profile, or CLI-adapter changes.
-3. Parse all active `.ps1`, `.psm1`, and `.psd1` files.
-4. Parse all JSON schemas and run their positive/negative validation tests.
-5. Run the CLI-only negative scan and `git diff --check`.
-6. Verify `-Help` when public behavior or options change.
+2. Run the entire C# suite for orchestration, persistence, process, profile or adapter changes.
+3. Build the target package with the .NET 10 SDK.
+4. Run positive and negative role schema tests.
+5. Check the CLI-only boundary and run `git diff --check`.
+6. Verify `--help` when public behavior or options change.
 7. Confirm the worktree contains only intended changes and no test/Codex child
    process or repository lock remains.
 8. State exactly what was tested and what was deliberately not run.

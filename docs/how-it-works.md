@@ -83,8 +83,7 @@ assessment, gate, or commit, including on resume. `CriticStartAfterReviews = 0`
 disables automatic critiques; saved feedback remains available and an interrupted
 critique is still recovered.
 
-The Operator can request one critique with `operator-message.ps1 $runRoot
--RequestCritic -Message 'Reason and optional evidence references.'`, independently
+The Operator can request one critique with `reviewloop critic ID "Reason and optional evidence references."`, independently
 of that automatic threshold. The same Critic receives the selected request IDs
 and reasons alongside its normal evidence. All requests selected at the boundary
 share one call, including a regularly due critique; requests arriving later wait
@@ -217,7 +216,7 @@ The JSON schema defines only the shape and required fields of the result. This
 keeps the quality contract current even in long or compacted threads while
 avoiding repeated findings, history, advice, and results.
 All fixed developer-instruction, phase, and technical-recovery prompt text is
-versioned as Markdown under `prompts/`; PowerShell only selects templates and
+versioned as Markdown under `prompts/`. The C# driver selects templates and
 supplies dynamic values.
 
 The Fixer receives the Architect's advice and selected open work. After each
